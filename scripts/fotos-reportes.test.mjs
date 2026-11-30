@@ -492,6 +492,7 @@ test("reportes.resumen y reportes.porDueno separan comisión, lavado, gastos, pe
       lavado: 20000,
       totalComision: 50000,
       gastos: 18000,
+      efectivo: 0,
       total: 68000,
       pendiente: 53000,
     },
@@ -502,6 +503,7 @@ test("reportes.resumen y reportes.porDueno separan comisión, lavado, gastos, pe
       lavado: 20000,
       totalComision: 50000,
       gastos: 0,
+      efectivo: 0,
       total: 50000,
       pendiente: 30000,
     },
@@ -512,6 +514,7 @@ test("reportes.resumen y reportes.porDueno separan comisión, lavado, gastos, pe
       lavado: 0,
       totalComision: 0,
       gastos: 16500,
+      efectivo: 0,
       total: 16500,
       pendiente: 12000,
     },
@@ -527,6 +530,7 @@ test("reportes.resumen y reportes.porDueno separan comisión, lavado, gastos, pe
       lavado: 20000,
       comision: 35000,
       gastos: 18000,
+      efectivo: 0,
       total: 53000,
       pendiente: 53000,
     },
@@ -539,6 +543,7 @@ test("reportes.resumen y reportes.porDueno separan comisión, lavado, gastos, pe
       lavado: 10000,
       comision: 30000,
       gastos: 16500,
+      efectivo: 0,
       total: 46500,
       pendiente: 42000,
     },
@@ -551,6 +556,7 @@ test("reportes.resumen y reportes.porDueno separan comisión, lavado, gastos, pe
       lavado: 10000,
       comision: 35000,
       gastos: 0,
+      efectivo: 0,
       total: 35000,
       pendiente: 0,
     },
@@ -574,6 +580,7 @@ test("reportes.resumen y reportes.porDueno separan comisión, lavado, gastos, pe
           lavado: 20000,
           comision: 35000,
           gastos: 18000,
+          efectivo: 0,
           total: 53000,
           pendiente: 53000,
         },
@@ -585,6 +592,7 @@ test("reportes.resumen y reportes.porDueno separan comisión, lavado, gastos, pe
           lavado: 10000,
           comision: 35000,
           gastos: 0,
+          efectivo: 0,
           total: 35000,
           pendiente: 0,
         },
@@ -594,6 +602,7 @@ test("reportes.resumen y reportes.porDueno separan comisión, lavado, gastos, pe
       lavado: 30000,
       comision: 70000,
       gastos: 18000,
+      efectivo: 0,
       total: 88000,
       pendiente: 53000,
     },
@@ -609,6 +618,7 @@ test("reportes.resumen y reportes.porDueno separan comisión, lavado, gastos, pe
           lavado: 10000,
           comision: 30000,
           gastos: 16500,
+          efectivo: 0,
           total: 46500,
           pendiente: 42000,
         },
@@ -618,6 +628,7 @@ test("reportes.resumen y reportes.porDueno separan comisión, lavado, gastos, pe
       lavado: 10000,
       comision: 30000,
       gastos: 16500,
+      efectivo: 0,
       total: 46500,
       pendiente: 42000,
     },
@@ -636,4 +647,40 @@ test("reportes.resumen y reportes.porDueno separan comisión, lavado, gastos, pe
     assert.equal(d.comision, d.comisionDias + d.lavado);
     assert.equal(d.total, d.comisionDias + d.lavado + d.gastos);
   }
+});
+
+test("reportes: el efectivo recibido resta del total y del pendiente (persona, vehículo y dueño)", async () => {
+  const f = fixture();
+  const dueno = await f.db.insert("duenos", { nombre: "Carlos", activo: true });
+  const veh = await f.db.insert("vehiculos", { patente: "ABCD11", duenoId: dueno, activo: true });
+  await f.db.insert("arriendos", {
+    vehiculoId: veh, inicio: "2026-11-02", termino: "2026-11-04", dias: 3,
+    comisionDias: 15000, lavado: 10000, mes: "2026-11", pagado: false,
+  });
+  await f.db.insert("gastos", { vehiculoId: veh, categoria: "bencina", monto: 8000, fecha: "2026-11-03", mes: "2026-11", pagado: false });
+  // Efectivo que el cliente le pagó a Viviana: se descuenta
+  await f.db.insert("gastos", { vehiculoId: veh, categoria: "efectivo", monto: 20000, fecha: "2026-11-04", mes: "2026-11", pagado: false });
+  // Efectivo ya descontado en una liquidación anterior: resta del total, no del pendiente
+  await f.db.insert("gastos", { vehiculoId: veh, categoria: "efectivo", monto: 5000, fecha: "2026-11-05", mes: "2026-11", pagado: true });
+
+  const r = await reportesMod.resumen._handler(f.ctx, { pin: PIN, mes: "2026-11" });
+  assert.equal(r.totalGastos, 8000);
+  assert.equal(r.totalEfectivo, 25000);
+  assert.equal(r.totalPagarViviana, 25000 + 8000 - 25000);
+  assert.equal(r.totalPendiente, 25000 + 8000 - 20000);
+  assert.equal(r.porPersona[0].efectivo, 25000);
+  assert.equal(r.porPersona[0].pendiente, 13000);
+  assert.equal(r.porVehiculo[0].efectivo, 25000);
+  assert.equal(r.porVehiculo[0].pendiente, 13000);
+  assert.equal(r.porVehiculo[0].total, 8000);
+
+  const [d] = await reportesMod.porDueno._handler(f.ctx, { pin: PIN, mes: "2026-11" });
+  assert.equal(d.efectivo, 25000);
+  assert.equal(d.pendiente, 13000);
+  assert.equal(d.total, 8000);
+
+  // Si el efectivo supera lo adeudado, el pendiente queda negativo (tiene plata de más)
+  await f.db.insert("gastos", { vehiculoId: veh, categoria: "efectivo", monto: 50000, fecha: "2026-11-06", mes: "2026-11", pagado: false });
+  const r2 = await reportesMod.resumen._handler(f.ctx, { pin: PIN, mes: "2026-11" });
+  assert.equal(r2.totalPendiente, -37000);
 });

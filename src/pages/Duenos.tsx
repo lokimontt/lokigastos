@@ -10,7 +10,7 @@ import { BottomSheet } from '../components/BottomSheet'
 import { Fab } from '../components/Fab'
 import { useConfirm } from '../lib/confirm'
 import { ItemCard, ItemMeta } from '../components/ItemCard'
-import { Card, Empty, Loading, Patente, TableWrap } from '../components/Ui'
+import { Card, Empty, Loading, Patente, SaldoBadge, TableWrap } from '../components/Ui'
 
 type DuenoEdit = { _id: Id<'duenos'>; nombre: string; telefono?: string; notas?: string }
 
@@ -209,12 +209,7 @@ export function Duenos() {
                 <div className="dueno-nombre">{d.nombre}</div>
                 <div className="dueno-header-right">
                   <div className="dueno-saldo">{clp(d.total)}</div>
-                  {d.total > 0 &&
-                    (d.pendiente > 0 ? (
-                      <span className="badge badge-amber">Pendiente {clp(d.pendiente)}</span>
-                    ) : (
-                      <span className="badge badge-green">Pagado</span>
-                    ))}
+                  {(d.total !== 0 || d.pendiente !== 0) && <SaldoBadge pendiente={d.pendiente} alDia="Pagado" />}
                 </div>
               </div>
               <div className="dueno-detalle">
@@ -234,6 +229,12 @@ export function Duenos() {
                   Gastos
                   <span>{clp(d.gastos)}</span>
                 </div>
+                {d.efectivo > 0 && (
+                  <div className="dueno-item">
+                    Efectivo
+                    <span className="monto-efectivo">−{clp(d.efectivo)}</span>
+                  </div>
+                )}
               </div>
               {d.vehiculos.length > 0 && (
                 <div className="mini-list">
@@ -251,7 +252,8 @@ export function Duenos() {
                         <span className="green">Com. {clp(v.comisionDias)}</span>
                         <span className="green">Lav. {clp(v.lavado)}</span>
                         <span className="muted">Gastos {clp(v.gastos)}</span>
-                        {v.pendiente > 0 && <span className="badge badge-amber">Pend. {clp(v.pendiente)}</span>}
+                        {v.efectivo > 0 && <span className="monto-efectivo">Efectivo −{clp(v.efectivo)}</span>}
+                        <SaldoBadge pendiente={v.pendiente} prefijo="Pend. " />
                       </div>
                     </div>
                   ))}

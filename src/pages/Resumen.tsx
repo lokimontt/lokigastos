@@ -7,7 +7,7 @@ import { useIsMobile } from '../lib/useMedia'
 import { MesFilter } from '../components/MesFilter'
 import { BarChart } from '../components/BarChart'
 import { ItemCard, ItemStats } from '../components/ItemCard'
-import { Card, Empty, Loading, Patente, TableWrap } from '../components/Ui'
+import { Card, Empty, Loading, Patente, SaldoBadge, TableWrap } from '../components/Ui'
 
 type Props = {
   onVerAlertas?: () => void
@@ -80,14 +80,11 @@ export function Resumen({ onVerAlertas }: Props) {
               <div className="metric-value">{clp(r.totalPagarViviana)}</div>
               <div className="metric-sub">
                 Comisión días {clp(r.comisionDias)} · Lavados {clp(r.comisionLavado)} · Gastos {clp(r.totalGastos)}
+                {r.totalEfectivo > 0 && <> · Efectivo recibido −{clp(r.totalEfectivo)}</>}
               </div>
-              {(r.totalPendiente > 0 || r.totalPagarViviana > 0) && (
+              {(r.totalPendiente !== 0 || r.totalPagarViviana > 0) && (
                 <div className="metric-pending">
-                  {r.totalPendiente > 0 ? (
-                    <span className="badge badge-amber">Pendiente por pagar: {clp(r.totalPendiente)}</span>
-                  ) : (
-                    <span className="badge badge-green">Todo pagado</span>
-                  )}
+                  <SaldoBadge pendiente={r.totalPendiente} prefijo="Pendiente por pagar: " alDia="Todo pagado" />
                 </div>
               )}
             </div>
@@ -131,11 +128,7 @@ export function Resumen({ onVerAlertas }: Props) {
                       right={
                         <div className="item-right-stack">
                           <span className="item-amount">{clp(p.total)}</span>
-                          {p.pendiente > 0 ? (
-                            <span className="badge badge-amber">Pendiente {clp(p.pendiente)}</span>
-                          ) : (
-                            <span className="badge badge-green">Al día</span>
-                          )}
+                          <SaldoBadge pendiente={p.pendiente} prefijo="Pendiente " alDia="Al día" />
                         </div>
                       }
                     >
@@ -144,6 +137,7 @@ export function Resumen({ onVerAlertas }: Props) {
                           { label: 'Comisión días', value: clp(p.comisionDias), className: 'green strong' },
                           { label: 'Lavado', value: clp(p.lavado), className: 'green' },
                           { label: 'Gastos', value: clp(p.gastos) },
+                          ...(p.efectivo > 0 ? [{ label: 'Efectivo', value: '−' + clp(p.efectivo), className: 'monto-efectivo' }] : []),
                         ]}
                       />
                     </ItemCard>
@@ -153,11 +147,7 @@ export function Resumen({ onVerAlertas }: Props) {
                       <span>Total</span>
                       <div className="item-right-stack">
                         <span className="strong">{clp(r.totalPagarViviana)}</span>
-                        {r.totalPendiente > 0 ? (
-                          <span className="badge badge-amber">Pendiente {clp(r.totalPendiente)}</span>
-                        ) : (
-                          <span className="badge badge-green">Al día</span>
-                        )}
+                        <SaldoBadge pendiente={r.totalPendiente} prefijo="Pendiente " alDia="Al día" />
                       </div>
                     </div>
                   )}
@@ -184,13 +174,12 @@ export function Resumen({ onVerAlertas }: Props) {
                           <td className="num green">{clp(p.comisionDias)}</td>
                           <td className="num green">{clp(p.lavado)}</td>
                           <td className="num">{clp(p.gastos)}</td>
-                          <td className="num strong">{clp(p.total)}</td>
+                          <td className="num strong">
+                          {clp(p.total)}
+                          {p.efectivo > 0 && <div className="monto-efectivo" style={{ fontSize: 11, fontWeight: 400 }}>incl. efectivo −{clp(p.efectivo)}</div>}
+                        </td>
                           <td className="num">
-                            {p.pendiente > 0 ? (
-                              <span className="badge badge-amber">{clp(p.pendiente)}</span>
-                            ) : (
-                              <span className="badge badge-green">Al día</span>
-                            )}
+                            <SaldoBadge pendiente={p.pendiente} prefijo="" alDia="Al día" />
                           </td>
                         </tr>
                       ))}
@@ -205,11 +194,7 @@ export function Resumen({ onVerAlertas }: Props) {
                           <td className="num">{clp(r.totalGastos)}</td>
                           <td className="num">{clp(r.totalPagarViviana)}</td>
                           <td className="num">
-                            {r.totalPendiente > 0 ? (
-                              <span className="badge badge-amber">{clp(r.totalPendiente)}</span>
-                            ) : (
-                              <span className="badge badge-green">Al día</span>
-                            )}
+                            <SaldoBadge pendiente={r.totalPendiente} prefijo="" alDia="Al día" />
                           </td>
                         </tr>
                       </tfoot>
@@ -245,11 +230,7 @@ export function Resumen({ onVerAlertas }: Props) {
                     right={
                       <div className="item-right-stack">
                         <span className="item-amount">{clp(v.total)}</span>
-                        {v.pendiente > 0 ? (
-                          <span className="badge badge-amber">Pendiente {clp(v.pendiente)}</span>
-                        ) : (
-                          <span className="badge badge-green">Al día</span>
-                        )}
+                        <SaldoBadge pendiente={v.pendiente} prefijo="Pendiente " alDia="Al día" />
                       </div>
                     }
                   >
@@ -258,6 +239,7 @@ export function Resumen({ onVerAlertas }: Props) {
                         { label: 'Com. días', value: clp(v.comisionDias), className: 'green strong' },
                         { label: 'Lavado', value: clp(v.lavado), className: 'green' },
                         { label: 'Gastos', value: clp(v.gastos) },
+                        ...(v.efectivo > 0 ? [{ label: 'Efectivo', value: '−' + clp(v.efectivo), className: 'monto-efectivo' }] : []),
                       ]}
                     />
                   </ItemCard>
@@ -266,9 +248,7 @@ export function Resumen({ onVerAlertas }: Props) {
                   <span>Total</span>
                   <div className="item-right-stack">
                     <span className="strong">{clp(r.totalPagarViviana)}</span>
-                    {r.totalPendiente > 0 && (
-                      <span className="badge badge-amber">Pendiente {clp(r.totalPendiente)}</span>
-                    )}
+                    <SaldoBadge pendiente={r.totalPendiente} prefijo="Pendiente " />
                   </div>
                 </div>
               </div>
@@ -298,13 +278,12 @@ export function Resumen({ onVerAlertas }: Props) {
                         <td className="num green">{clp(v.comisionDias)}</td>
                         <td className="num green">{clp(v.lavado)}</td>
                         <td className="num">{clp(v.gastos)}</td>
-                        <td className="num strong">{clp(v.total)}</td>
+                        <td className="num strong">
+                          {clp(v.total)}
+                          {v.efectivo > 0 && <div className="monto-efectivo" style={{ fontSize: 11, fontWeight: 400 }}>incl. efectivo −{clp(v.efectivo)}</div>}
+                        </td>
                         <td className="num">
-                          {v.pendiente > 0 ? (
-                            <span className="badge badge-amber">{clp(v.pendiente)}</span>
-                          ) : (
-                            <span className="badge badge-green">Al día</span>
-                          )}
+                          <SaldoBadge pendiente={v.pendiente} prefijo="" alDia="Al día" />
                         </td>
                       </tr>
                     ))}
@@ -318,11 +297,7 @@ export function Resumen({ onVerAlertas }: Props) {
                       <td className="num">{clp(r.totalGastos)}</td>
                       <td className="num">{clp(r.totalPagarViviana)}</td>
                       <td className="num">
-                        {r.totalPendiente > 0 ? (
-                          <span className="badge badge-amber">{clp(r.totalPendiente)}</span>
-                        ) : (
-                          <span className="badge badge-green">Al día</span>
-                        )}
+                        <SaldoBadge pendiente={r.totalPendiente} prefijo="" alDia="Al día" />
                       </td>
                     </tr>
                   </tfoot>

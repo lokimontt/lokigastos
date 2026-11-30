@@ -17,6 +17,9 @@ export const categoriaGasto = v.union(
   v.literal("cambio_aceite"),
   v.literal("mantencion"),
   v.literal("otros"),
+  // Efectivo que la persona recibió (pago de cliente en efectivo o abono):
+  // no es un gasto, se DESCUENTA del saldo que se le debe. pagado = ya descontado.
+  v.literal("efectivo"),
 );
 
 // Tipos de intervención en el historial mecánico (Taller)
