@@ -54,6 +54,40 @@ function validarEnteroNoNegativo(valor: number, campo: string) {
   }
 }
 
+function validarKilometrajeMantencion(
+  tipo: Doc<"mantenciones">["tipo"],
+  kilometraje: number | undefined,
+  proximoKm: number | undefined,
+) {
+  if (tipo === "cambio_aceite") {
+    if (kilometraje === undefined) {
+      throw new Error(
+        "Para cambio de aceite debes indicar el kilometraje actual",
+      );
+    }
+    if (proximoKm === undefined) {
+      throw new Error(
+        "Para cambio de aceite debes indicar en qué kilometraje toca el próximo cambio",
+      );
+    }
+    if (proximoKm <= kilometraje) {
+      throw new Error(
+        "El próximo cambio de aceite debe ser mayor al kilometraje actual",
+      );
+    }
+    return;
+  }
+  if (
+    kilometraje !== undefined &&
+    proximoKm !== undefined &&
+    proximoKm <= kilometraje
+  ) {
+    throw new Error(
+      "El próximo kilometraje debe ser mayor al kilometraje actual",
+    );
+  }
+}
+
 async function assertFotoExiste(
   ctx: QueryCtx | MutationCtx,
   fotoId: Id<"_storage">,
@@ -161,6 +195,7 @@ export const create = mutation({
     if (args.costo !== undefined) {
       validarEnteroNoNegativo(args.costo, "costo");
     }
+    validarKilometrajeMantencion(args.tipo, args.kilometraje, args.proximoKm);
     if (args.fotoId !== undefined) {
       await assertFotoExiste(ctx, args.fotoId);
     }
@@ -263,6 +298,16 @@ export const update = mutation({
       patch.notas =
         campos.notas === null ? undefined : campos.notas.trim() || undefined;
     }
+
+    const tipoFinal = campos.tipo !== undefined ? campos.tipo : mantencion.tipo;
+    const kmFinal =
+      campos.kilometraje !== undefined
+        ? patch.kilometraje
+        : mantencion.kilometraje;
+    const proxKmFinal =
+      campos.proximoKm !== undefined ? patch.proximoKm : mantencion.proximoKm;
+    validarKilometrajeMantencion(tipoFinal, kmFinal, proxKmFinal);
+
     if (campos.fotoId !== undefined) {
       const nuevaFoto = campos.fotoId ?? undefined;
       if (nuevaFoto !== undefined && nuevaFoto !== mantencion.fotoId) {

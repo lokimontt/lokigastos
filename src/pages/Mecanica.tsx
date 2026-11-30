@@ -137,6 +137,8 @@ export function Mecanica({ subtabInicial, subtabKey }: Props) {
   const [mGuardando, setMGuardando] = useState<false | 'foto' | 'datos'>(false)
 
   const activos = (vehiculos ?? []).filter((v) => v.activo)
+  const esCambioAceite = mTipo === 'cambio_aceite'
+  const kmActualNum = mKm.trim() ? parseMonto(mKm) : undefined
 
   const vehiculosParaSelect = (actualId: string) =>
     (vehiculos ?? []).filter((v) => v.activo || (actualId !== '' && v._id === actualId))
@@ -370,6 +372,20 @@ export function Mecanica({ subtabInicial, subtabKey }: Props) {
     const kmNum = mKm.trim() ? parseMonto(mKm) : undefined
     const costoNum = mCosto.trim() ? parseMonto(mCosto) : undefined
     const proxKmNum = mProxKm.trim() ? parseMonto(mProxKm) : undefined
+    if (esCambioAceite) {
+      if (kmNum === undefined) {
+        toast('Ingresa el kilometraje actual del vehículo', 'error')
+        return
+      }
+      if (proxKmNum === undefined) {
+        toast('Ingresa en qué kilometraje toca el próximo cambio', 'error')
+        return
+      }
+    }
+    if (kmNum !== undefined && proxKmNum !== undefined && proxKmNum <= kmNum) {
+      toast('El próximo cambio debe ser mayor al kilometraje actual', 'error')
+      return
+    }
 
     let uploadedFotoId: Id<'_storage'> | undefined
     try {
@@ -1079,7 +1095,7 @@ export function Mecanica({ subtabInicial, subtabKey }: Props) {
               <input id="m-fecha" type="date" value={mFecha} onChange={(e) => setMFecha(e.target.value)} required />
             </div>
             <div className="field">
-              <label htmlFor="m-km">Kilometraje (opcional)</label>
+              <label htmlFor="m-km">{esCambioAceite ? 'Kilometraje actual' : 'Kilometraje (opcional)'}</label>
               <input
                 id="m-km"
                 type="text"
@@ -1088,6 +1104,7 @@ export function Mecanica({ subtabInicial, subtabKey }: Props) {
                 value={formatMonto(mKm)}
                 onChange={(e) => setMKm(e.target.value.replace(/\D/g, '').slice(0, 7))}
                 placeholder="Ej: 85.000"
+                required={esCambioAceite}
               />
             </div>
           </div>
@@ -1110,7 +1127,7 @@ export function Mecanica({ subtabInicial, subtabKey }: Props) {
 
           <div className="row">
             <div className="field">
-              <label htmlFor="m-prox-km">Próximo servicio (km)</label>
+              <label htmlFor="m-prox-km">{esCambioAceite ? 'Próximo cambio (km)' : 'Próximo servicio (km)'}</label>
               <input
                 id="m-prox-km"
                 type="text"
@@ -1119,7 +1136,22 @@ export function Mecanica({ subtabInicial, subtabKey }: Props) {
                 value={formatMonto(mProxKm)}
                 onChange={(e) => setMProxKm(e.target.value.replace(/\D/g, '').slice(0, 7))}
                 placeholder="Ej: 95.000"
+                required={esCambioAceite}
               />
+              {esCambioAceite && kmActualNum !== undefined && (
+                <div className="chips" style={{ marginTop: 6 }}>
+                  {[5000, 10000].map((d) => (
+                    <button
+                      key={d}
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => setMProxKm(String(kmActualNum + d))}
+                    >
+                      +{d.toLocaleString('es-CL')} km
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
             <div className="field">
               <label htmlFor="m-prox-fecha">Próxima fecha (opcional)</label>
