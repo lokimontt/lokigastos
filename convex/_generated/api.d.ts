@@ -16,12 +16,14 @@ import type * as gastos from "../gastos.js";
 import type * as googleVision from "../googleVision.js";
 import type * as http from "../http.js";
 import type * as lib from "../lib.js";
+import type * as mantenciones from "../mantenciones.js";
 import type * as receiptOcr from "../receiptOcr.js";
 import type * as reportes from "../reportes.js";
 import type * as seed from "../seed.js";
 import type * as telegramParse from "../telegramParse.js";
 import type * as telegramState from "../telegramState.js";
 import type * as vehiculos from "../vehiculos.js";
+import type * as vencimientos from "../vencimientos.js";
 
 import type {
   ApiFromModules,
@@ -38,12 +40,14 @@ declare const fullApi: ApiFromModules<{
   googleVision: typeof googleVision;
   http: typeof http;
   lib: typeof lib;
+  mantenciones: typeof mantenciones;
   receiptOcr: typeof receiptOcr;
   reportes: typeof reportes;
   seed: typeof seed;
   telegramParse: typeof telegramParse;
   telegramState: typeof telegramState;
   vehiculos: typeof vehiculos;
+  vencimientos: typeof vencimientos;
 }>;
 
 /**

@@ -9,11 +9,35 @@ export const categoriaGasto = v.union(
   v.literal("bencina"),
   v.literal("uber"),
   v.literal("alimentacion"),
+  v.literal("lavado"),
+  v.literal("comision"),
   // Gastos del vehículo (mantención)
   v.literal("aceite"),
   v.literal("cambio_aceite"),
   v.literal("mantencion"),
   v.literal("otros"),
+);
+
+// Tipos de intervención en el historial mecánico
+export const tipoMantencion = v.union(
+  v.literal("cambio_aceite"),
+  v.literal("frenos"),
+  v.literal("neumaticos"),
+  v.literal("bateria"),
+  v.literal("filtros"),
+  v.literal("reparacion"),
+  v.literal("revision_general"),
+  v.literal("otro"),
+);
+
+// Tipos de documentos y vencimientos por vehículo
+export const tipoVencimiento = v.union(
+  v.literal("permiso_circulacion"),
+  v.literal("revision_tecnica"),
+  v.literal("soap"),
+  v.literal("seguro"),
+  v.literal("mantencion"),
+  v.literal("otro"),
 );
 
 export const telegramReply = v.object({
@@ -38,6 +62,7 @@ export default defineSchema({
     revision: v.number(),
     day: v.string(),
     amount: v.optional(v.number()),
+    days: v.optional(v.number()),
     amountFromReceipt: v.optional(v.boolean()),
     dateSource: v.optional(v.union(v.literal("default"), v.literal("receipt"), v.literal("text"))),
     category: v.optional(categoriaGasto),
@@ -74,6 +99,8 @@ export default defineSchema({
 
   // Un arriendo = una entrega. Comisión = dias*5000 + 10000 (lavado)
   arriendos: defineTable({
+    telegramUser: v.optional(v.string()),
+    senderNombre: v.optional(v.string()),
     vehiculoId: v.id("vehiculos"),
     inicio: v.string(), // YYYY-MM-DD
     termino: v.string(), // YYYY-MM-DD
@@ -106,6 +133,38 @@ export default defineSchema({
     .index("by_arriendo", ["arriendoId"])
     .index("by_mes", ["mes"])
     .index("by_fecha", ["fecha"]),
+
+  // Historial mecánico y trabajos realizados por vehículo
+  mantenciones: defineTable({
+    vehiculoId: v.id("vehiculos"),
+    fecha: v.string(), // YYYY-MM-DD
+    tipo: tipoMantencion,
+    descripcion: v.string(),
+    kilometraje: v.optional(v.number()),
+    costo: v.optional(v.number()), // CLP entero
+    taller: v.optional(v.string()),
+    proximoKm: v.optional(v.number()),
+    proximaFecha: v.optional(v.string()), // YYYY-MM-DD
+    fotoId: v.optional(v.id("_storage")),
+    notas: v.optional(v.string()),
+  })
+    .index("by_vehiculo", ["vehiculoId"])
+    .index("by_fecha", ["fecha"])
+    .index("by_vehiculo_and_fecha", ["vehiculoId", "fecha"]),
+
+  // Alarmas y vencimientos por vehículo (permiso, revisión técnica, SOAP, seguro, etc.)
+  vencimientos: defineTable({
+    vehiculoId: v.id("vehiculos"),
+    tipo: tipoVencimiento,
+    titulo: v.optional(v.string()),
+    fechaVencimiento: v.string(), // YYYY-MM-DD
+    avisarDiasAntes: v.number(), // días previos para activar alerta (ej: 30)
+    completado: v.boolean(),
+    notas: v.optional(v.string()),
+  })
+    .index("by_vehiculo", ["vehiculoId"])
+    .index("by_completado_and_fechaVencimiento", ["completado", "fechaVencimiento"])
+    .index("by_vehiculo_and_completado", ["vehiculoId", "completado"]),
 
   // Tarifas configurables (una sola fila "default")
   config: defineTable({

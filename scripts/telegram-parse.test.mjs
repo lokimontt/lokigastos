@@ -34,27 +34,68 @@ test("no elige montos, fechas ni patentes por adivinación", () => {
   }
 });
 
-test("resuelve los apodos MG de la flota y mantiene ambiguo MG solo", () => {
+test("resuelve los apodos MG y Jolion de la flota y mantiene ambiguo el modelo solo", () => {
   const fleet = [
     { _id: "RTTD15", patente: "RTTD15", marca: "MG" },
     { _id: "TTGV44", patente: "TTGV44", marca: "MG", modelo: "ZS" },
     { _id: "TCBC80", patente: "TCBC80", marca: "MG" },
+    { _id: "VRJD89", patente: "VRJD89", marca: "Haval", modelo: "Jolion" },
+    { _id: "VLWJ29", patente: "VLWJ29", marca: "Haval", modelo: "Jolion" },
   ];
   for (const [text, expected] of [
     ["mg papi bencina 20 lucas", "RTTD15"],
     ["20 lucas de bencina para el MG AZUL", "TTGV44"],
     ["20.000 bencina mg zs azul", "TTGV44"],
     ["bencina 20 lucas Mg blanco   Caco", "TCBC80"],
+    ["bencina 20 lucas jolion gris", "VRJD89"],
+    ["20 lucas de bencina para el Jolion Blanco", "VLWJ29"],
   ]) {
     const expense = parseExpense(text, fleet, "2026-11-30");
     assert.equal(expense.vehicleId, expected, text);
     assert.equal(expense.amount, 20000, text);
     assert.equal(expense.category, "bencina", text);
   }
-  for (const text of ["mg azul RTTD15", "mg azul y mg papi"]) {
+  for (const text of ["mg azul RTTD15", "mg azul y mg papi", "jolion gris y jolion blanco"]) {
     assert.ok(parseExpense(text, fleet, "2026-11-30").problem, text);
   }
   assert.equal(parseExpense("mg azul TTGV44", fleet, "2026-11-30").vehicleId, "TTGV44");
+  assert.equal(parseExpense("jolion blanco VLWJ29", fleet, "2026-11-30").vehicleId, "VLWJ29");
   assert.equal(parseExpense("mg", fleet, "2026-11-30").vehicleCandidates.length, 3);
+  assert.equal(parseExpense("jolion", fleet, "2026-11-30").vehicleId, undefined);
+  assert.deepEqual(parseExpense("jolion", fleet, "2026-11-30").vehicleCandidates, ["VRJD89", "VLWJ29"]);
   assert.ok(parseExpense("mg azul", fleet.slice(2), "2026-11-30").problem);
+});
+
+test("interpreta lavado, comisión y días sin confundir días con montos", () => {
+  const fleet = [
+    { _id: "TTGV44", patente: "TTGV44", marca: "MG", modelo: "ZS" },
+    { _id: "VLWJ29", patente: "VLWJ29", marca: "Haval", modelo: "Jolion" },
+    { _id: "VRJD89", patente: "VRJD89", marca: "Haval", modelo: "Jolion" },
+  ];
+  const lavado = parseExpense("lavado 10000 jolion gris", fleet, "2026-11-30");
+  assert.equal(lavado.category, "lavado");
+  assert.equal(lavado.amount, 10000);
+  assert.equal(lavado.vehicleId, "VRJD89");
+
+  const comision = parseExpense("comision 3 dias mg azul", fleet, "2026-11-30");
+  assert.equal(comision.category, "comision");
+  assert.equal(comision.days, 3);
+  assert.equal(comision.amount, undefined);
+  assert.equal(comision.vehicleId, "TTGV44");
+
+  const combo = parseExpense("comision y lavado 2 dias jolion blanco", fleet, "2026-11-30");
+  assert.equal(combo.problem, undefined);
+  assert.equal(combo.category, "comision");
+  assert.equal(combo.days, 2);
+  assert.equal(combo.amount, undefined);
+  assert.equal(combo.vehicleId, "VLWJ29");
+
+  const followUp = parseExpense("4 días", fleet, "2026-11-30");
+  assert.equal(followUp.days, 4);
+  assert.equal(followUp.amount, undefined);
+
+  assert.ok(parseExpense("comision lavado bencina 3 dias", fleet, "2026-11-30").problem);
+  for (const bad of ["0 dias", "61 dias", "2 dias y 3 dias", "comision 0 dias mg azul"]) {
+    assert.ok(parseExpense(bad, fleet, "2026-11-30").problem, bad);
+  }
 });

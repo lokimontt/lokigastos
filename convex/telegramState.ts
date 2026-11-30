@@ -1,6 +1,7 @@
 import { v, type Infer } from "convex/values";
 import { internalMutation, internalQuery, type MutationCtx, type QueryCtx } from "./_generated/server";
 import type { Doc } from "./_generated/dataModel";
+import { getTarifas } from "./lib";
 import { telegramReply } from "./schema";
 import { parseExpense, type Categoria } from "./telegramParse";
 
@@ -10,11 +11,12 @@ type Draft = Omit<Doc<"telegramDrafts">, "_creationTime" | "_id">;
 type Button = { label: string; data: string };
 type Vehicle = Doc<"vehiculos">;
 type Reader = MutationCtx | QueryCtx;
+type Tarifas = { tarifaDia: number; tarifaLavado: number };
 
 const categoryLabels: Record<Categoria, string> = {
   pasajes: "Pasajes", estacionamiento: "Estacionamiento", bencina: "Bencina",
-  uber: "Uber", alimentacion: "Alimentación", aceite: "Aceite",
-  cambio_aceite: "Cambio de aceite", mantencion: "Mantención", otros: "Otros",
+  uber: "Uber", alimentacion: "Alimentación", lavado: "Lavado", comision: "Comisión",
+  aceite: "Aceite", cambio_aceite: "Cambio de aceite", mantencion: "Mantención", otros: "Otros",
 };
 const input = {
   user: v.string(), update: v.number(), text: v.string(), day: v.string(),
@@ -31,12 +33,22 @@ function getDriver(ctx: Reader, user: string) {
 function getUpdate(ctx: Reader, update: number) {
   return ctx.db.query("telegramUpdates").withIndex("by_update", q => q.eq("update", update)).unique();
 }
-const welcome = "Envía un gasto por vez. Por ejemplo: «Bencina 15000, patente VLWJ29». Puedes adjuntar la boleta antes de confirmar.";
+const welcome = "Envía un gasto o arriendo por vez. Por ejemplo: «Bencina 15000 mg azul» o «Comisión 3 días jolion blanco». Puedes adjuntar la boleta antes de confirmar.";
 const unauthorized = "Para registrar gastos necesitas el enlace de invitación de la empresa.";
 function validDay(day: string) {
   if (!/^\d{4}-\d\d-\d\d$/.test(day)) return false;
   const date = new Date(day + "T00:00:00Z");
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === day;
+}
+function addDays(day: string, offset: number): string {
+  const ts = Date.parse(day + "T00:00:00Z");
+  return new Date(ts + offset * 86400000).toISOString().slice(0, 10);
+}
+function applyComisionAmount(draft: Draft, tarifas: Tarifas): void {
+  if (draft.category === "comision" && draft.days !== undefined && (draft.amount === undefined || draft.amountFromReceipt)) {
+    draft.amount = draft.days * tarifas.tarifaDia;
+    draft.amountFromReceipt = false;
+  }
 }
 
 export const invite = internalMutation({
@@ -77,15 +89,17 @@ function rows(buttons: Button[]) {
   return result;
 }
 
-function review(draft: Draft, vehicles: Vehicle[], candidates?: string[]): Reply {
-  const {revision, category, amount, day, photo} = draft;
+function review(draft: Draft, vehicles: Vehicle[], tarifas: Tarifas, candidates?: string[]): Reply {
+  const {revision, category, amount, days, day, photo} = draft;
   const vehicle = vehicles.find(v => v._id === draft.vehicle);
-  const line = [day, vehicle?.patente, category && categoryLabels[category],
+  const dayText = days !== undefined ? `${days} ${days === 1 ? "día" : "días"}` : undefined;
+  const line = [day, vehicle?.patente, category && categoryLabels[category], dayText,
     amount !== undefined ? "$" + amount.toLocaleString("es-CL") : undefined,
     photo ? "Con boleta" : "Sin boleta"].filter(Boolean).join(" · ");
   const cancel = [{label: "Descartar", data: `x:${revision}`}];
   let prompt: string;
   let buttons: Button[][];
+  let breakdown = "";
   if (!vehicle) {
     const choices = candidates?.length ? vehicles.filter(v => candidates.includes(v._id)) : vehicles;
     buttons = rows(choices.slice(0, 20).map(v => ({label: v.patente, data: `v:${revision}:${v.patente}`})));
@@ -93,28 +107,52 @@ function review(draft: Draft, vehicles: Vehicle[], candidates?: string[]): Reply
   } else if (!category) {
     buttons = rows(Object.entries(categoryLabels).map(([key, label]) => ({label, data: `c:${revision}:${key}`})));
     prompt = "Elige la categoría.";
+  } else if (category === "comision" && days === undefined && amount === undefined) {
+    buttons = rows([1, 2, 3, 4, 5, 7].map(d => ({
+      label: `${d} ${d === 1 ? "día" : "días"}`,
+      data: `d:${revision}:${d}`,
+    })));
+    prompt = "Elige los días de arriendo o escribe el monto en pesos.";
+  } else if (category === "lavado" && amount === undefined) {
+    buttons = [[{
+      label: `Usar $${tarifas.tarifaLavado.toLocaleString("es-CL")} (lavado)`,
+      data: `m:${revision}:${tarifas.tarifaLavado}`,
+    }]];
+    prompt = "Escribe el monto en pesos o usa la tarifa estándar.";
   } else if (amount === undefined) {
     buttons = [];
     prompt = "Escribe el monto en pesos.";
+  } else if (category === "comision" && days !== undefined) {
+    const comisionDias = days * tarifas.tarifaDia;
+    const total = comisionDias + tarifas.tarifaLavado;
+    breakdown = `\n${dayText} ($${comisionDias.toLocaleString("es-CL")}) + lavado ($${tarifas.tarifaLavado.toLocaleString("es-CL")}) = $${total.toLocaleString("es-CL")}`;
+    buttons = [
+      [{label: `Guardar arriendo (+ $${tarifas.tarifaLavado.toLocaleString("es-CL")} lavado)`, data: `a:${revision}`}],
+      [{label: `Guardar solo comisión ($${amount.toLocaleString("es-CL")})`, data: `s:${revision}`}],
+    ];
+    prompt = "Revisa el detalle antes de guardarlo.";
   } else {
     buttons = [[{label: "Guardar gasto", data: `s:${revision}`}]];
     prompt = "Revisa el gasto antes de guardarlo.";
   }
   const suggestions = [draft.amountFromReceipt && "monto", draft.dateSource === "receipt" && "fecha"].filter(Boolean);
   const hint = suggestions.length ? "\nLectura de la boleta (" + suggestions.join(" y ") + "). Puedes escribir una corrección antes de guardar." : "";
-  return { text: line + hint + "\n" + prompt, buttons: [...buttons, cancel] };
+  return { text: line + breakdown + hint + "\n" + prompt, buttons: [...buttons, cancel] };
 }
 
 async function process(ctx: MutationCtx, args: Input, driver: Driver): Promise<Reply> {
-  const current = await ctx.db.query("telegramDrafts").withIndex("by_user", q => q.eq("user", args.user)).unique();
-  const vehicles = await ctx.db.query("vehiculos").withIndex("by_activo", q => q.eq("activo", true)).take(500);
+  const [current, vehicles, tarifas] = await Promise.all([
+    ctx.db.query("telegramDrafts").withIndex("by_user", q => q.eq("user", args.user)).unique(),
+    ctx.db.query("vehiculos").withIndex("by_activo", q => q.eq("activo", true)).take(500),
+    getTarifas(ctx),
+  ]);
   if (/^\/(start|ayuda|help)(?:\s|$)/.test(args.text)) {
-    return current ? review(current, vehicles) : { text: welcome };
+    return current ? review(current, vehicles, tarifas) : { text: welcome };
   }
   if (args.callback && !current) return { text: "Ese gasto ya se cerró. " + welcome };
   const draft: Draft = current ? {
     user: current.user, day: current.day, category: current.category, amount: current.amount,
-    amountFromReceipt: current.amountFromReceipt, dateSource: current.dateSource,
+    days: current.days, amountFromReceipt: current.amountFromReceipt, dateSource: current.dateSource,
     vehicle: current.vehicle, notes: current.notes, photo: current.photo, revision: args.update,
   } : { user: args.user, day: args.day, dateSource: "default", notes: "", revision: args.update };
   let candidates: string[] | undefined;
@@ -122,7 +160,7 @@ async function process(ctx: MutationCtx, args: Input, driver: Driver): Promise<R
   if (args.callback && current) {
     const [action, version, value] = args.callback.split(":");
     if (version !== String(current.revision)) {
-      const latest = review(current, vehicles);
+      const latest = review(current, vehicles, tarifas);
       return { ...latest, text: "Ese botón corresponde a una versión anterior.\n" + latest.text };
     }
     if (action === "x") {
@@ -131,6 +169,30 @@ async function process(ctx: MutationCtx, args: Input, driver: Driver): Promise<R
       return { text: "Borrador descartado." };
     }
     const vehicle = vehicles.find(v => v._id === current.vehicle);
+    if (action === "a" && vehicle && current.category === "comision" && current.days !== undefined
+      && Number.isSafeInteger(current.days) && current.days >= 1 && current.days <= 60) {
+      const comisionDias = current.days * tarifas.tarifaDia;
+      const lavado = tarifas.tarifaLavado;
+      await ctx.db.insert("arriendos", {
+        vehiculoId: vehicle._id,
+        inicio: current.day,
+        termino: addDays(current.day, current.days - 1),
+        dias: current.days,
+        comisionDias,
+        lavado,
+        mes: current.day.slice(0, 7),
+        pagado: false,
+        notas: current.notes || undefined,
+        senderNombre: driver.name,
+        telegramUser: driver.user,
+      });
+      if (current.photo) await ctx.storage.delete(current.photo);
+      await ctx.db.delete("telegramDrafts", current._id);
+      const dayLabel = current.days === 1 ? "día" : "días";
+      return {
+        text: `Arriendo guardado: ${vehicle.patente} · ${current.days} ${dayLabel} ($${comisionDias.toLocaleString("es-CL")}) + lavado ($${lavado.toLocaleString("es-CL")}) = $${(comisionDias + lavado).toLocaleString("es-CL")}.`,
+      };
+    }
     if (action === "s" && vehicle && current.amount !== undefined && current.category) {
       await ctx.db.insert("gastos", { vehiculoId: vehicle._id, monto: current.amount, categoria: current.category,
         fecha: current.day, mes: current.day.slice(0, 7), fotoId: current.photo, pagado: false,
@@ -139,16 +201,35 @@ async function process(ctx: MutationCtx, args: Input, driver: Driver): Promise<R
       return { text: `Gasto guardado: ${vehicle.patente} · ${categoryLabels[current.category]} · $${current.amount.toLocaleString("es-CL")}.` };
     }
     if (action === "v") draft.vehicle = vehicles.find(v => v.patente === value)?._id;
-    if (action === "c" && Object.hasOwn(categoryLabels, value)) draft.category = value as Categoria;
+    if (action === "c" && Object.hasOwn(categoryLabels, value)) {
+      draft.category = value as Categoria;
+      applyComisionAmount(draft, tarifas);
+    }
+    if (action === "m") {
+      const amount = Number(value);
+      if (Number.isSafeInteger(amount) && amount > 0) {
+        draft.amount = amount;
+        draft.amountFromReceipt = false;
+      }
+    }
+    if (action === "d") {
+      const days = Number(value);
+      if (Number.isSafeInteger(days) && days >= 1 && days <= 60) {
+        draft.days = days;
+        draft.amount = days * tarifas.tarifaDia;
+        draft.amountFromReceipt = false;
+      }
+    }
   } else {
     const parsed = parseExpense(args.text, vehicles, args.day);
     // Conflicting details often mean the driver has started describing another expense.
     // Keep the first intact, including its receipt, until the driver closes it.
     if (current && ((current.amount !== undefined && !current.amountFromReceipt && parsed.amount !== undefined && parsed.amount !== current.amount)
+      || (current.days !== undefined && parsed.days !== undefined && parsed.days !== current.days)
       || (current.category && parsed.category && current.category !== parsed.category)
       || (current.vehicle && parsed.vehicleId && current.vehicle !== parsed.vehicleId)
       || (current.photo && args.photo && args.photo !== current.photo))) {
-      const original = review(current, vehicles);
+      const original = review(current, vehicles, tarifas);
       return { ...original, text: "Hay un gasto abierto con datos distintos. Guarda o descarta ese gasto y vuelve a enviar el nuevo.\n" + original.text };
     }
     if (parsed.problem) feedback = parsed.problem;
@@ -156,6 +237,9 @@ async function process(ctx: MutationCtx, args: Input, driver: Driver): Promise<R
       if (parsed.amount !== undefined && Number.isSafeInteger(parsed.amount) && parsed.amount > 0) {
         draft.amount = parsed.amount;
         draft.amountFromReceipt = false;
+      }
+      if (parsed.days !== undefined && Number.isSafeInteger(parsed.days) && parsed.days >= 1 && parsed.days <= 60) {
+        draft.days = parsed.days;
       }
       if (parsed.category) draft.category = parsed.category;
       if (parsed.vehicleId) draft.vehicle = vehicles.find(v => v._id === parsed.vehicleId)?._id;
@@ -165,6 +249,7 @@ async function process(ctx: MutationCtx, args: Input, driver: Driver): Promise<R
       }
       candidates = parsed.vehicleCandidates;
       if (candidates.length > 1) draft.vehicle = undefined;
+      applyComisionAmount(draft, tarifas);
     }
     if (args.text.trim() && !feedback) draft.notes = [draft.notes, args.text.trim()].filter(Boolean).join("\n").slice(-3500);
     if (args.photo) {
@@ -184,7 +269,7 @@ async function process(ctx: MutationCtx, args: Input, driver: Driver): Promise<R
   }
   if (current) await ctx.db.replace("telegramDrafts", current._id, draft);
   else await ctx.db.insert("telegramDrafts", draft);
-  const response = review(draft, vehicles, candidates);
+  const response = review(draft, vehicles, tarifas, candidates);
   return feedback ? {...response, text: feedback + "\n" + response.text} : response;
 }
 
