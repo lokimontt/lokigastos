@@ -1,9 +1,9 @@
 import { query } from "./_generated/server";
 import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
+import type { QueryCtx } from "./_generated/server";
 import { categoriaGasto } from "./schema";
 import { cargarVehiculosConDueno, requirePin } from "./lib";
-import type { QueryCtx } from "./_generated/server";
 
 async function cargarPeriodo(ctx: QueryCtx, mes: string | undefined) {
   let arriendos: Doc<"arriendos">[];
@@ -34,9 +34,23 @@ type AcumVehiculo = {
   duenoId: Id<"duenos">;
   dueno: string;
   dias: number;
+  comisionDias: number;
+  lavado: number;
   comision: number;
   gastos: number;
   total: number;
+  pendiente: number;
+};
+
+type AcumPersona = {
+  nombre: string;
+  dias: number;
+  comisionDias: number;
+  lavado: number;
+  totalComision: number;
+  gastos: number;
+  total: number;
+  pendiente: number;
 };
 
 async function acumularPorVehiculo(ctx: QueryCtx, mes: string | undefined) {
@@ -55,23 +69,46 @@ async function acumularPorVehiculo(ctx: QueryCtx, mes: string | undefined) {
         duenoId: veh?.duenoId ?? ("" as Id<"duenos">),
         dueno: veh?.dueno?.nombre ?? "?",
         dias: 0,
+        comisionDias: 0,
+        lavado: 0,
         comision: 0,
         gastos: 0,
         total: 0,
+        pendiente: 0,
       };
       acum.set(vehiculoId, a);
     }
     return a;
   };
+
   for (const r of arriendos) {
     const a = getAcum(r.vehiculoId);
+    const totalArriendo = r.comisionDias + r.lavado;
     a.dias += r.dias;
-    a.comision += r.comisionDias + r.lavado;
+    a.comisionDias += r.comisionDias;
+    a.lavado += r.lavado;
+    a.comision += totalArriendo;
+    if (!r.pagado) a.pendiente += totalArriendo;
   }
+
   for (const g of gastos) {
-    getAcum(g.vehiculoId).gastos += g.monto;
+    const a = getAcum(g.vehiculoId);
+    if (g.categoria === "comision") {
+      a.comisionDias += g.monto;
+      a.comision += g.monto;
+    } else if (g.categoria === "lavado") {
+      a.lavado += g.monto;
+      a.comision += g.monto;
+    } else {
+      a.gastos += g.monto;
+    }
+    if (!g.pagado) a.pendiente += g.monto;
   }
-  for (const a of acum.values()) a.total = a.comision + a.gastos;
+
+  for (const a of acum.values()) {
+    a.total = a.comision + a.gastos;
+  }
+
   return { arriendos, gastos, vehiculosById, porVehiculo: [...acum.values()] };
 }
 
@@ -84,17 +121,33 @@ export const resumen = query({
     comisionLavado: v.number(),
     totalComision: v.number(),
     totalPagarViviana: v.number(),
+    totalPendiente: v.number(),
     arriendos: v.number(),
     porCategoria: v.array(v.object({ categoria: categoriaGasto, total: v.number() })),
+    porPersona: v.array(
+      v.object({
+        nombre: v.string(),
+        dias: v.number(),
+        comisionDias: v.number(),
+        lavado: v.number(),
+        totalComision: v.number(),
+        gastos: v.number(),
+        total: v.number(),
+        pendiente: v.number(),
+      }),
+    ),
     porVehiculo: v.array(
       v.object({
         vehiculoId: v.id("vehiculos"),
         patente: v.string(),
         dueno: v.string(),
         dias: v.number(),
+        comisionDias: v.number(),
+        lavado: v.number(),
         comision: v.number(),
         gastos: v.number(),
         total: v.number(),
+        pendiente: v.number(),
       }),
     ),
   }),
@@ -105,20 +158,71 @@ export const resumen = query({
       args.mes,
     );
 
+    const personas = new Map<string, AcumPersona>();
+    const getPersona = (senderNombre: string | undefined): AcumPersona => {
+      const nombre = senderNombre?.trim() || "Viviana";
+      let p = personas.get(nombre);
+      if (!p) {
+        p = {
+          nombre,
+          dias: 0,
+          comisionDias: 0,
+          lavado: 0,
+          totalComision: 0,
+          gastos: 0,
+          total: 0,
+          pendiente: 0,
+        };
+        personas.set(nombre, p);
+      }
+      return p;
+    };
+
     let totalDias = 0;
     let comisionDias = 0;
     let comisionLavado = 0;
+    let totalPendiente = 0;
+
     for (const r of arriendos) {
+      const totalArriendo = r.comisionDias + r.lavado;
       totalDias += r.dias;
       comisionDias += r.comisionDias;
       comisionLavado += r.lavado;
+      if (!r.pagado) totalPendiente += totalArriendo;
+
+      const p = getPersona(r.senderNombre);
+      p.dias += r.dias;
+      p.comisionDias += r.comisionDias;
+      p.lavado += r.lavado;
+      p.totalComision += totalArriendo;
+      if (!r.pagado) p.pendiente += totalArriendo;
     }
 
     let totalGastos = 0;
     const porCat = new Map<Doc<"gastos">["categoria"], number>();
     for (const g of gastos) {
-      totalGastos += g.monto;
       porCat.set(g.categoria, (porCat.get(g.categoria) ?? 0) + g.monto);
+      const p = getPersona(g.senderNombre);
+      if (g.categoria === "comision") {
+        comisionDias += g.monto;
+        p.comisionDias += g.monto;
+        p.totalComision += g.monto;
+      } else if (g.categoria === "lavado") {
+        comisionLavado += g.monto;
+        p.lavado += g.monto;
+        p.totalComision += g.monto;
+      } else {
+        totalGastos += g.monto;
+        p.gastos += g.monto;
+      }
+      if (!g.pagado) {
+        totalPendiente += g.monto;
+        p.pendiente += g.monto;
+      }
+    }
+
+    for (const p of personas.values()) {
+      p.total = p.totalComision + p.gastos;
     }
 
     const totalComision = comisionDias + comisionLavado;
@@ -129,12 +233,30 @@ export const resumen = query({
       comisionLavado,
       totalComision,
       totalPagarViviana: totalComision + totalGastos,
+      totalPendiente,
       arriendos: arriendos.length,
       porCategoria: [...porCat.entries()]
         .map(([categoria, total]) => ({ categoria, total }))
         .sort((a, b) => b.total - a.total),
+      porPersona: [...personas.values()].sort(
+        (a, b) =>
+          b.pendiente - a.pendiente ||
+          b.total - a.total ||
+          a.nombre.localeCompare(b.nombre, "es"),
+      ),
       porVehiculo: porVehiculo
-        .map(({ duenoId: _duenoId, ...rest }) => rest)
+        .map((pv) => ({
+          vehiculoId: pv.vehiculoId,
+          patente: pv.patente,
+          dueno: pv.dueno,
+          dias: pv.dias,
+          comisionDias: pv.comisionDias,
+          lavado: pv.lavado,
+          comision: pv.comision,
+          gastos: pv.gastos,
+          total: pv.total,
+          pendiente: pv.pendiente,
+        }))
         .sort((a, b) => b.total - a.total || a.patente.localeCompare(b.patente)),
     };
   },
@@ -151,15 +273,21 @@ export const porDueno = query({
           vehiculoId: v.id("vehiculos"),
           patente: v.string(),
           dias: v.number(),
+          comisionDias: v.number(),
+          lavado: v.number(),
           comision: v.number(),
           gastos: v.number(),
           total: v.number(),
+          pendiente: v.number(),
         }),
       ),
       dias: v.number(),
+      comisionDias: v.number(),
+      lavado: v.number(),
       comision: v.number(),
       gastos: v.number(),
       total: v.number(),
+      pendiente: v.number(),
     }),
   ),
   handler: async (ctx, args) => {
@@ -175,14 +303,20 @@ export const porDueno = query({
         vehiculoId: Id<"vehiculos">;
         patente: string;
         dias: number;
+        comisionDias: number;
+        lavado: number;
         comision: number;
         gastos: number;
         total: number;
+        pendiente: number;
       }[];
       dias: number;
+      comisionDias: number;
+      lavado: number;
       comision: number;
       gastos: number;
       total: number;
+      pendiente: number;
     };
     const acum = new Map<Id<"duenos">, AcumDueno>();
     const SIN_DUENO = "" as Id<"duenos">;
@@ -197,9 +331,12 @@ export const porDueno = query({
           nombre: veh?.dueno?.nombre ?? "Sin dueño",
           vehiculos: [],
           dias: 0,
+          comisionDias: 0,
+          lavado: 0,
           comision: 0,
           gastos: 0,
           total: 0,
+          pendiente: 0,
         };
         acum.set(duenoId, d);
       }
@@ -207,14 +344,20 @@ export const porDueno = query({
         vehiculoId: pv.vehiculoId,
         patente: pv.patente,
         dias: pv.dias,
+        comisionDias: pv.comisionDias,
+        lavado: pv.lavado,
         comision: pv.comision,
         gastos: pv.gastos,
         total: pv.total,
+        pendiente: pv.pendiente,
       });
       d.dias += pv.dias;
+      d.comisionDias += pv.comisionDias;
+      d.lavado += pv.lavado;
       d.comision += pv.comision;
       d.gastos += pv.gastos;
       d.total += pv.total;
+      d.pendiente += pv.pendiente;
     }
     return [...acum.values()]
       .map((d) => ({

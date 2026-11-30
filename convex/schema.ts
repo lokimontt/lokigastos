@@ -69,7 +69,9 @@ export default defineSchema({
     vehicle: v.optional(v.id("vehiculos")),
     photo: v.optional(v.id("_storage")),
     notes: v.string(),
-  }).index("by_user", ["user"]),
+  })
+    .index("by_user", ["user"])
+    .index("by_photo", ["photo"]),
 
   telegramUpdates: defineTable({
     update: v.number(),
@@ -132,7 +134,8 @@ export default defineSchema({
     .index("by_vehiculo", ["vehiculoId"])
     .index("by_arriendo", ["arriendoId"])
     .index("by_mes", ["mes"])
-    .index("by_fecha", ["fecha"]),
+    .index("by_fecha", ["fecha"])
+    .index("by_fotoId", ["fotoId"]),
 
   // Historial mecánico y trabajos realizados por vehículo
   mantenciones: defineTable({
@@ -150,7 +153,8 @@ export default defineSchema({
   })
     .index("by_vehiculo", ["vehiculoId"])
     .index("by_fecha", ["fecha"])
-    .index("by_vehiculo_and_fecha", ["vehiculoId", "fecha"]),
+    .index("by_vehiculo_and_fecha", ["vehiculoId", "fecha"])
+    .index("by_fotoId", ["fotoId"]),
 
   // Alarmas y vencimientos por vehículo (permiso, revisión técnica, SOAP, seguro, etc.)
   vencimientos: defineTable({

@@ -11,7 +11,9 @@
 import type * as arriendos from "../arriendos.js";
 import type * as auth from "../auth.js";
 import type * as config from "../config.js";
+import type * as crons from "../crons.js";
 import type * as duenos from "../duenos.js";
+import type * as fotosRetention from "../fotosRetention.js";
 import type * as gastos from "../gastos.js";
 import type * as googleVision from "../googleVision.js";
 import type * as http from "../http.js";
@@ -35,7 +37,9 @@ declare const fullApi: ApiFromModules<{
   arriendos: typeof arriendos;
   auth: typeof auth;
   config: typeof config;
+  crons: typeof crons;
   duenos: typeof duenos;
+  fotosRetention: typeof fotosRetention;
   gastos: typeof gastos;
   googleVision: typeof googleVision;
   http: typeof http;

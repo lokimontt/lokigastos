@@ -207,7 +207,15 @@ export function Duenos() {
             <div className={'dueno-card' + (d.total > 0 ? ' con-saldo' : '')} key={d.duenoId}>
               <div className="dueno-header">
                 <div className="dueno-nombre">{d.nombre}</div>
-                <div className="dueno-saldo">{clp(d.total)}</div>
+                <div className="dueno-header-right">
+                  <div className="dueno-saldo">{clp(d.total)}</div>
+                  {d.total > 0 &&
+                    (d.pendiente > 0 ? (
+                      <span className="badge badge-amber">Pendiente {clp(d.pendiente)}</span>
+                    ) : (
+                      <span className="badge badge-green">Pagado</span>
+                    ))}
+                </div>
               </div>
               <div className="dueno-detalle">
                 <div className="dueno-item">
@@ -215,8 +223,12 @@ export function Duenos() {
                   <span>{d.dias}</span>
                 </div>
                 <div className="dueno-item">
-                  Comisión
-                  <span>{clp(d.comision)}</span>
+                  Com. días
+                  <span className="green">{clp(d.comisionDias)}</span>
+                </div>
+                <div className="dueno-item">
+                  Lavado
+                  <span className="green">{clp(d.lavado)}</span>
                 </div>
                 <div className="dueno-item">
                   Gastos
@@ -227,11 +239,20 @@ export function Duenos() {
                 <div className="mini-list">
                   {d.vehiculos.map((v) => (
                     <div className="mini-row" key={v.vehiculoId}>
-                      <Patente p={v.patente} />
-                      <span className="muted">{v.dias} d</span>
-                      <span className="green">{clp(v.comision)}</span>
-                      <span className="muted">{clp(v.gastos)}</span>
-                      <span className="strong num">{clp(v.total)}</span>
+                      <div className="mini-row-veh">
+                        <Patente p={v.patente} />
+                        <span className="muted">{v.dias} d</span>
+                      </div>
+                      <div className="mini-row-total">
+                        <span className="muted">Total</span>
+                        <span className="strong num">{clp(v.total)}</span>
+                      </div>
+                      <div className="mini-row-breakdown">
+                        <span className="green">Com. {clp(v.comisionDias)}</span>
+                        <span className="green">Lav. {clp(v.lavado)}</span>
+                        <span className="muted">Gastos {clp(v.gastos)}</span>
+                        {v.pendiente > 0 && <span className="badge badge-amber">Pend. {clp(v.pendiente)}</span>}
+                      </div>
                     </div>
                   ))}
                 </div>

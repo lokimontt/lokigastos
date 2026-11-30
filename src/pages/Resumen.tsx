@@ -76,11 +76,20 @@ export function Resumen({ onVerAlertas }: Props) {
         <>
           <div className="metric-grid">
             <div className="metric destacada">
-              <div className="metric-label">Total a pagar a Viviana · {periodo}</div>
+              <div className="metric-label">Total a pagar · {periodo}</div>
               <div className="metric-value">{clp(r.totalPagarViviana)}</div>
               <div className="metric-sub">
-                Comisión {clp(r.totalComision)} + gastos {clp(r.totalGastos)}
+                Comisión días {clp(r.comisionDias)} · Lavados {clp(r.comisionLavado)} · Gastos {clp(r.totalGastos)}
               </div>
+              {(r.totalPendiente > 0 || r.totalPagarViviana > 0) && (
+                <div className="metric-pending">
+                  {r.totalPendiente > 0 ? (
+                    <span className="badge badge-amber">Pendiente por pagar: {clp(r.totalPendiente)}</span>
+                  ) : (
+                    <span className="badge badge-green">Todo pagado</span>
+                  )}
+                </div>
+              )}
             </div>
             <div className="metric">
               <div className="metric-label">Total comisión</div>
@@ -104,6 +113,113 @@ export function Resumen({ onVerAlertas }: Props) {
             </div>
           </div>
 
+          {r.porPersona.length > 0 && (
+            <Card title="A pagar por persona">
+              {isMobile ? (
+                <div className="item-list">
+                  {r.porPersona.map((p) => (
+                    <ItemCard
+                      key={p.nombre}
+                      title={
+                        <div className="item-title-stack">
+                          <span className="item-name">{p.nombre}</span>
+                          <span className="item-subtitle">
+                            {p.dias} {p.dias === 1 ? 'día' : 'días'}
+                          </span>
+                        </div>
+                      }
+                      right={
+                        <div className="item-right-stack">
+                          <span className="item-amount">{clp(p.total)}</span>
+                          {p.pendiente > 0 ? (
+                            <span className="badge badge-amber">Pendiente {clp(p.pendiente)}</span>
+                          ) : (
+                            <span className="badge badge-green">Al día</span>
+                          )}
+                        </div>
+                      }
+                    >
+                      <ItemStats
+                        items={[
+                          { label: 'Comisión días', value: clp(p.comisionDias), className: 'green strong' },
+                          { label: 'Lavado', value: clp(p.lavado), className: 'green' },
+                          { label: 'Gastos', value: clp(p.gastos) },
+                        ]}
+                      />
+                    </ItemCard>
+                  ))}
+                  {r.porPersona.length > 1 && (
+                    <div className="item item-total">
+                      <span>Total</span>
+                      <div className="item-right-stack">
+                        <span className="strong">{clp(r.totalPagarViviana)}</span>
+                        {r.totalPendiente > 0 ? (
+                          <span className="badge badge-amber">Pendiente {clp(r.totalPendiente)}</span>
+                        ) : (
+                          <span className="badge badge-green">Al día</span>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <TableWrap>
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Persona</th>
+                        <th className="num">Días</th>
+                        <th className="num">Comisión días</th>
+                        <th className="num">Lavado</th>
+                        <th className="num">Gastos</th>
+                        <th className="num">Total</th>
+                        <th className="num">Pendiente</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {r.porPersona.map((p) => (
+                        <tr key={p.nombre}>
+                          <td className="strong">{p.nombre}</td>
+                          <td className="num">{p.dias}</td>
+                          <td className="num green">{clp(p.comisionDias)}</td>
+                          <td className="num green">{clp(p.lavado)}</td>
+                          <td className="num">{clp(p.gastos)}</td>
+                          <td className="num strong">{clp(p.total)}</td>
+                          <td className="num">
+                            {p.pendiente > 0 ? (
+                              <span className="badge badge-amber">{clp(p.pendiente)}</span>
+                            ) : (
+                              <span className="badge badge-green">Al día</span>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                    {r.porPersona.length > 1 && (
+                      <tfoot>
+                        <tr>
+                          <td>Total</td>
+                          <td className="num">{r.totalDias}</td>
+                          <td className="num green">{clp(r.comisionDias)}</td>
+                          <td className="num green">{clp(r.comisionLavado)}</td>
+                          <td className="num">{clp(r.totalGastos)}</td>
+                          <td className="num">{clp(r.totalPagarViviana)}</td>
+                          <td className="num">
+                            {r.totalPendiente > 0 ? (
+                              <span className="badge badge-amber">{clp(r.totalPendiente)}</span>
+                            ) : (
+                              <span className="badge badge-green">Al día</span>
+                            )}
+                          </td>
+                        </tr>
+                      </tfoot>
+                    )}
+                  </table>
+                </TableWrap>
+              )}
+            </Card>
+          )}
+
           <Card title="Gastos por categoría" className="card-compact">
             <BarChart data={r.porCategoria} />
           </Card>
@@ -121,15 +237,26 @@ export function Resumen({ onVerAlertas }: Props) {
                     title={
                       <div className="item-title-stack">
                         <Patente p={v.patente} lg />
-                        <span className="item-subtitle">{v.dueno}</span>
+                        <span className="item-subtitle">
+                          {v.dueno} · {v.dias} {v.dias === 1 ? 'día' : 'días'}
+                        </span>
                       </div>
                     }
-                    right={<span className="item-amount">{clp(v.total)}</span>}
+                    right={
+                      <div className="item-right-stack">
+                        <span className="item-amount">{clp(v.total)}</span>
+                        {v.pendiente > 0 ? (
+                          <span className="badge badge-amber">Pendiente {clp(v.pendiente)}</span>
+                        ) : (
+                          <span className="badge badge-green">Al día</span>
+                        )}
+                      </div>
+                    }
                   >
                     <ItemStats
                       items={[
-                        { label: 'Días', value: v.dias },
-                        { label: 'Comisión', value: clp(v.comision), className: 'green strong' },
+                        { label: 'Com. días', value: clp(v.comisionDias), className: 'green strong' },
+                        { label: 'Lavado', value: clp(v.lavado), className: 'green' },
                         { label: 'Gastos', value: clp(v.gastos) },
                       ]}
                     />
@@ -137,7 +264,12 @@ export function Resumen({ onVerAlertas }: Props) {
                 ))}
                 <div className="item item-total">
                   <span>Total</span>
-                  <span className="strong">{clp(r.totalPagarViviana)}</span>
+                  <div className="item-right-stack">
+                    <span className="strong">{clp(r.totalPagarViviana)}</span>
+                    {r.totalPendiente > 0 && (
+                      <span className="badge badge-amber">Pendiente {clp(r.totalPendiente)}</span>
+                    )}
+                  </div>
                 </div>
               </div>
             ) : (
@@ -148,9 +280,11 @@ export function Resumen({ onVerAlertas }: Props) {
                       <th>Patente</th>
                       <th>Dueño</th>
                       <th className="num">Días</th>
-                      <th className="num">Comisión</th>
+                      <th className="num">Com. días</th>
+                      <th className="num">Lavado</th>
                       <th className="num">Gastos</th>
                       <th className="num">Total</th>
+                      <th className="num">Pendiente</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -161,9 +295,17 @@ export function Resumen({ onVerAlertas }: Props) {
                         </td>
                         <td>{v.dueno}</td>
                         <td className="num">{v.dias}</td>
-                        <td className="num green">{clp(v.comision)}</td>
+                        <td className="num green">{clp(v.comisionDias)}</td>
+                        <td className="num green">{clp(v.lavado)}</td>
                         <td className="num">{clp(v.gastos)}</td>
                         <td className="num strong">{clp(v.total)}</td>
+                        <td className="num">
+                          {v.pendiente > 0 ? (
+                            <span className="badge badge-amber">{clp(v.pendiente)}</span>
+                          ) : (
+                            <span className="badge badge-green">Al día</span>
+                          )}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -171,9 +313,17 @@ export function Resumen({ onVerAlertas }: Props) {
                     <tr>
                       <td colSpan={2}>Total</td>
                       <td className="num">{r.totalDias}</td>
-                      <td className="num green">{clp(r.totalComision)}</td>
+                      <td className="num green">{clp(r.comisionDias)}</td>
+                      <td className="num green">{clp(r.comisionLavado)}</td>
                       <td className="num">{clp(r.totalGastos)}</td>
                       <td className="num">{clp(r.totalPagarViviana)}</td>
+                      <td className="num">
+                        {r.totalPendiente > 0 ? (
+                          <span className="badge badge-amber">{clp(r.totalPendiente)}</span>
+                        ) : (
+                          <span className="badge badge-green">Al día</span>
+                        )}
+                      </td>
                     </tr>
                   </tfoot>
                 </table>
