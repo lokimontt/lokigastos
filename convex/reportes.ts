@@ -150,6 +150,7 @@ export const resumen = query({
       v.object({
         vehiculoId: v.id("vehiculos"),
         patente: v.string(),
+        duenoId: v.string(), // "" = sin dueño
         dueno: v.string(),
         dias: v.number(),
         comisionDias: v.number(),
@@ -271,6 +272,7 @@ export const resumen = query({
         .map((pv) => ({
           vehiculoId: pv.vehiculoId,
           patente: pv.patente,
+          duenoId: pv.duenoId as string,
           dueno: pv.dueno,
           dias: pv.dias,
           comisionDias: pv.comisionDias,

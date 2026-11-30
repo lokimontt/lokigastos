@@ -1,7 +1,11 @@
 import { useState } from 'react'
-import { usePinQuery } from '../lib/convexPin'
+import { usePinMutation, usePinQuery } from '../lib/convexPin'
+import type { FunctionReturnType } from 'convex/server'
 import { api } from '../../convex/_generated/api'
-import { clp, hoy, mesLabel } from '../lib/format'
+import { clp, errMsg, hoy, mesLabel } from '../lib/format'
+import { useToast } from '../lib/toast'
+import { useConfirm } from '../lib/confirm'
+import { Chips } from '../components/Chips'
 import { diasTexto, estadoVencBadge, vencimientoNombre } from '../lib/mecanica'
 import { useIsMobile } from '../lib/useMedia'
 import { MesFilter } from '../components/MesFilter'
@@ -209,104 +213,229 @@ export function Resumen({ onVerAlertas }: Props) {
             <BarChart data={r.porCategoria} />
           </Card>
 
-          <Card title="Por vehículo">
-            {r.porVehiculo.length === 0 ? (
-              <Empty icon="🚗" hint="Registra arriendos y gastos para ver el detalle por vehículo.">
-                Sin movimientos en el período
-              </Empty>
-            ) : isMobile ? (
-              <div className="item-list">
-                {r.porVehiculo.map((v) => (
-                  <ItemCard
-                    key={v.vehiculoId}
-                    title={
-                      <div className="item-title-stack">
-                        <Patente p={v.patente} lg />
-                        <span className="item-subtitle">
-                          {v.dueno} · {v.dias} {v.dias === 1 ? 'día' : 'días'}
-                        </span>
-                      </div>
-                    }
-                    right={
-                      <div className="item-right-stack">
-                        <span className="item-amount">{clp(v.total)}</span>
-                        <SaldoBadge pendiente={v.pendiente} prefijo="Pendiente " alDia="Al día" />
-                      </div>
-                    }
-                  >
-                    <ItemStats
-                      items={[
-                        { label: 'Com. días', value: clp(v.comisionDias), className: 'green strong' },
-                        { label: 'Lavado', value: clp(v.lavado), className: 'green' },
-                        { label: 'Gastos', value: clp(v.gastos) },
-                        ...(v.efectivo > 0 ? [{ label: 'Efectivo', value: '−' + clp(v.efectivo), className: 'monto-efectivo' }] : []),
-                      ]}
-                    />
-                  </ItemCard>
-                ))}
-                <div className="item item-total">
-                  <span>Total</span>
-                  <div className="item-right-stack">
-                    <span className="strong">{clp(r.totalPagarViviana)}</span>
-                    <SaldoBadge pendiente={r.totalPendiente} prefijo="Pendiente " />
-                  </div>
-                </div>
-              </div>
-            ) : (
-              <TableWrap>
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Patente</th>
-                      <th>Dueño</th>
-                      <th className="num">Días</th>
-                      <th className="num">Com. días</th>
-                      <th className="num">Lavado</th>
-                      <th className="num">Gastos</th>
-                      <th className="num">Total</th>
-                      <th className="num">Pendiente</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {r.porVehiculo.map((v) => (
-                      <tr key={v.vehiculoId}>
-                        <td>
-                          <Patente p={v.patente} />
-                        </td>
-                        <td>{v.dueno}</td>
-                        <td className="num">{v.dias}</td>
-                        <td className="num green">{clp(v.comisionDias)}</td>
-                        <td className="num green">{clp(v.lavado)}</td>
-                        <td className="num">{clp(v.gastos)}</td>
-                        <td className="num strong">
-                          {clp(v.total)}
-                          {v.efectivo > 0 && <div className="monto-efectivo" style={{ fontSize: 11, fontWeight: 400 }}>incl. efectivo −{clp(v.efectivo)}</div>}
-                        </td>
-                        <td className="num">
-                          <SaldoBadge pendiente={v.pendiente} prefijo="" alDia="Al día" />
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                  <tfoot>
-                    <tr>
-                      <td colSpan={2}>Total</td>
-                      <td className="num">{r.totalDias}</td>
-                      <td className="num green">{clp(r.comisionDias)}</td>
-                      <td className="num green">{clp(r.comisionLavado)}</td>
-                      <td className="num">{clp(r.totalGastos)}</td>
-                      <td className="num">{clp(r.totalPagarViviana)}</td>
-                      <td className="num">
-                        <SaldoBadge pendiente={r.totalPendiente} prefijo="" alDia="Al día" />
-                      </td>
-                    </tr>
-                  </tfoot>
-                </table>
-              </TableWrap>
-            )}
-          </Card>
+          <PorVehiculo r={r} mes={mes} periodo={periodo} isMobile={isMobile} />
         </>
       )}
     </>
+  )
+}
+
+type ResumenData = FunctionReturnType<typeof api.reportes.resumen>
+type VehRow = ResumenData['porVehiculo'][number]
+
+function PorVehiculo({ r, mes, periodo, isMobile }: { r: ResumenData; mes: string; periodo: string; isMobile: boolean }) {
+  const toast = useToast()
+  const confirm = useConfirm()
+  const pagar = usePinMutation(api.pagos.pagarPendiente)
+  const [fDueno, setFDueno] = useState('')
+  const [pagando, setPagando] = useState<string | null>(null)
+
+  const duenos = [...new Map(r.porVehiculo.map((v) => [v.duenoId, v.dueno])).entries()]
+    .map(([id, nombre]) => ({ id, nombre }))
+    .sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'))
+  const duenoSel = duenos.find((d) => d.id === fDueno)
+  const filtroActivo = Boolean(duenoSel)
+  const vehs = filtroActivo ? r.porVehiculo.filter((v) => v.duenoId === fDueno) : r.porVehiculo
+  const suma = (k: 'dias' | 'comisionDias' | 'lavado' | 'gastos' | 'efectivo' | 'total' | 'pendiente') =>
+    vehs.reduce((s, v) => s + v[k], 0)
+  const tot = {
+    dias: suma('dias'),
+    comisionDias: suma('comisionDias'),
+    lavado: suma('lavado'),
+    gastos: suma('gastos'),
+    efectivo: suma('efectivo'),
+    total: suma('total'),
+    pendiente: suma('pendiente'),
+  }
+  const alDia = vehs.filter((v) => v.pendiente === 0).length
+
+  const registrarPago = async (lista: VehRow[], etiqueta: string, clave: string) => {
+    const conSaldo = lista.filter((v) => v.pendiente !== 0)
+    if (conSaldo.length === 0 || pagando) return
+    const neto = conSaldo.reduce((s, v) => s + v.pendiente, 0)
+    const ok = await confirm({
+      title: 'Registrar pago',
+      message: (
+        <>
+          Se marcarán como pagados los arriendos y gastos pendientes de <strong>{etiqueta}</strong> ({periodo}), y el
+          efectivo recibido quedará descontado.
+          <br />
+          <br />
+          {neto >= 0 ? 'Monto a pagar: ' : 'Efectivo de más a devolver: '}
+          <strong>{clp(Math.abs(neto))}</strong>
+        </>
+      ),
+      confirmLabel: neto >= 0 ? 'Pagar ' + clp(neto) : 'Liquidar',
+    })
+    if (!ok) return
+    setPagando(clave)
+    try {
+      const res = await pagar({ vehiculoIds: conSaldo.map((v) => v.vehiculoId), mes: mes || undefined })
+      toast(`${etiqueta}: pago registrado (${clp(res.monto)}) ✓`)
+    } catch (err) {
+      toast(errMsg(err), 'error')
+    } finally {
+      setPagando(null)
+    }
+  }
+
+  const botonPagar = (v: VehRow) =>
+    v.pendiente === 0 ? null : (
+      <button
+        type="button"
+        className="btn btn-sm btn-green"
+        disabled={pagando !== null}
+        aria-busy={pagando === v.vehiculoId}
+        onClick={() => registrarPago([v], v.patente, v.vehiculoId)}
+      >
+        {pagando === v.vehiculoId && <span className="spinner" aria-hidden="true" />}
+        {v.pendiente > 0 ? 'Pagar' : 'Liquidar'}
+      </button>
+    )
+
+  const pagarTodo =
+    tot.pendiente !== 0 || vehs.some((v) => v.pendiente !== 0) ? (
+      <button
+        type="button"
+        className="btn btn-sm btn-green"
+        disabled={pagando !== null}
+        aria-busy={pagando === 'todo'}
+        onClick={() => registrarPago(vehs, duenoSel ? duenoSel.nombre : 'todos los autos', 'todo')}
+      >
+        {pagando === 'todo' && <span className="spinner" aria-hidden="true" />}
+        {duenoSel ? `Pagar todo de ${duenoSel.nombre}` : 'Pagar todo'}
+      </button>
+    ) : null
+
+  return (
+    <Card
+      title="Por vehículo"
+      right={
+        vehs.length > 0 ? (
+          <span className="muted" style={{ fontWeight: 400, fontSize: 12 }}>
+            {alDia === vehs.length ? 'Todos al día' : `${vehs.length - alDia} con saldo · ${alDia} al día`}
+          </span>
+        ) : null
+      }
+    >
+      {duenos.length > 1 && (
+        <div className="filter-stack">
+          <Chips
+            ariaLabel="Filtrar por dueño"
+            layout="scroll"
+            options={[{ value: '', label: 'Todos los dueños' }, ...duenos.map((d) => ({ value: d.id, label: d.nombre }))]}
+            value={fDueno}
+            onChange={setFDueno}
+          />
+        </div>
+      )}
+      {vehs.length === 0 ? (
+        <Empty icon="🚗" hint="Registra arriendos y gastos para ver el detalle por vehículo.">
+          Sin movimientos en el período
+        </Empty>
+      ) : isMobile ? (
+        <div className="item-list">
+          {vehs.map((v) => (
+            <ItemCard
+              key={v.vehiculoId}
+              title={
+                <div className="item-title-stack">
+                  <Patente p={v.patente} lg />
+                  <span className="item-subtitle">
+                    {v.dueno} · {v.dias} {v.dias === 1 ? 'día' : 'días'}
+                  </span>
+                </div>
+              }
+              right={
+                <div className="item-right-stack">
+                  <span className="item-amount">{clp(v.total)}</span>
+                  <SaldoBadge pendiente={v.pendiente} prefijo="Pendiente " alDia="Al día ✓" />
+                </div>
+              }
+              actions={v.pendiente !== 0 ? botonPagar(v) : undefined}
+            >
+              <ItemStats
+                items={[
+                  { label: 'Com. días', value: clp(v.comisionDias), className: 'green strong' },
+                  { label: 'Lavado', value: clp(v.lavado), className: 'green' },
+                  { label: 'Gastos', value: clp(v.gastos) },
+                  ...(v.efectivo > 0 ? [{ label: 'Efectivo', value: '−' + clp(v.efectivo), className: 'monto-efectivo' }] : []),
+                ]}
+              />
+            </ItemCard>
+          ))}
+          <div className="item item-total">
+            <span>{duenoSel ? 'Total ' + duenoSel.nombre : 'Total'}</span>
+            <div className="item-right-stack">
+              <span className="strong">{clp(tot.total)}</span>
+              <SaldoBadge pendiente={tot.pendiente} prefijo="Pendiente " alDia="Al día ✓" />
+              {pagarTodo}
+            </div>
+          </div>
+        </div>
+      ) : (
+        <TableWrap>
+          <table>
+            <thead>
+              <tr>
+                <th>Patente</th>
+                <th>Dueño</th>
+                <th className="num">Días</th>
+                <th className="num">Com. días</th>
+                <th className="num">Lavado</th>
+                <th className="num">Gastos</th>
+                <th className="num">Total</th>
+                <th className="num">Pendiente</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              {vehs.map((v) => (
+                <tr key={v.vehiculoId}>
+                  <td>
+                    <Patente p={v.patente} />
+                  </td>
+                  <td>
+                    <button type="button" className="btn-link" onClick={() => setFDueno(v.duenoId)} title="Ver solo este dueño">
+                      {v.dueno}
+                    </button>
+                  </td>
+                  <td className="num">{v.dias}</td>
+                  <td className="num green">{clp(v.comisionDias)}</td>
+                  <td className="num green">{clp(v.lavado)}</td>
+                  <td className="num">{clp(v.gastos)}</td>
+                  <td className="num strong">
+                    {clp(v.total)}
+                    {v.efectivo > 0 && (
+                      <div className="monto-efectivo" style={{ fontSize: 11, fontWeight: 400 }}>
+                        incl. efectivo −{clp(v.efectivo)}
+                      </div>
+                    )}
+                  </td>
+                  <td className="num">
+                    <SaldoBadge pendiente={v.pendiente} prefijo="" alDia="Al día ✓" />
+                  </td>
+                  <td className="actions-cell">{botonPagar(v)}</td>
+                </tr>
+              ))}
+            </tbody>
+            <tfoot>
+              <tr>
+                <td colSpan={2}>{duenoSel ? 'Total ' + duenoSel.nombre : 'Total'}</td>
+                <td className="num">{tot.dias}</td>
+                <td className="num green">{clp(tot.comisionDias)}</td>
+                <td className="num green">{clp(tot.lavado)}</td>
+                <td className="num">{clp(tot.gastos)}</td>
+                <td className="num">{clp(tot.total)}</td>
+                <td className="num">
+                  <SaldoBadge pendiente={tot.pendiente} prefijo="" alDia="Al día ✓" />
+                </td>
+                <td className="actions-cell">{pagarTodo}</td>
+              </tr>
+            </tfoot>
+          </table>
+        </TableWrap>
+      )}
+    </Card>
   )
 }
