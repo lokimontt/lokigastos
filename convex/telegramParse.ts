@@ -30,6 +30,13 @@ function words(value: string): string {
   return " " + normalize(value).replace(/[^a-z0-9]+/g, " ").trim() + " ";
 }
 
+const vehicleAliases = [
+  { name: "mg papi", plate: "RTTD15" },
+  { name: "mg azul", plate: "TTGV44" },
+  { name: "mg zs azul", plate: "TTGV44" },
+  { name: "mg blanco caco", plate: "TCBC80" },
+];
+
 // Covers both older AA1234 and newer BBBB12 Chilean car plates.
 const platePattern = /\b(?:[a-z]{2}[ .-]?[a-z]{2}[ .-]?\d{2}|[a-z]{2}[-.]?\d{2}[ .-]?\d{2})\b/g;
 const compact = (p: string) => normalize(p).replace(/[^a-z0-9]/g, "");
@@ -59,15 +66,18 @@ export function parseExpense<ID extends string>(text: string, vehicles: readonly
   }
 
   const plates = rest.match(platePattern) ?? [];
+  const description = words(rest);
+  const distinct = new Set(plates.map(compact));
+  for (const alias of vehicleAliases) {
+    if (description.includes(words(alias.name))) distinct.add(compact(alias.plate));
+  }
   let matches: readonly Vehicle<ID>[] = [];
-  if (plates.length) {
-    const distinct = new Set(plates.map(compact));
+  if (distinct.size) {
     if (distinct.size > 1) return fail("Indica una sola patente para este gasto.");
     matches = vehicles.filter(v => distinct.has(compact(v.patente)));
     if (!matches.length) return fail("Esa patente no está entre los vehículos activos. Revisa la patente.");
     rest = rest.replace(platePattern, " ");
   } else {
-    const description = words(rest);
     matches = vehicles.filter(v => v.modelo && description.includes(words(v.modelo)));
     if (!matches.length) matches = vehicles.filter(v => v.marca && description.includes(words(v.marca)));
     // A numeric model name must not become the price.
