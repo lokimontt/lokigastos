@@ -19,6 +19,7 @@ async function loadConvexModule(entryPoint) {
 const httpMod = await loadConvexModule("convex/http.ts");
 const retentionMod = await loadConvexModule("convex/fotosRetention.ts");
 const reportesMod = await loadConvexModule("convex/reportes.ts");
+const pagosMod = await loadConvexModule("convex/pagos.ts");
 
 const PIN = "4321";
 process.env.APP_PIN = PIN;
@@ -524,6 +525,7 @@ test("reportes.resumen y reportes.porDueno separan comisión, lavado, gastos, pe
     {
       vehiculoId: veh1,
       patente: "ABCD11",
+      duenoId: duenoCarlos,
       dueno: "Carlos",
       dias: 3,
       comisionDias: 15000,
@@ -537,6 +539,7 @@ test("reportes.resumen y reportes.porDueno separan comisión, lavado, gastos, pe
     {
       vehiculoId: veh3,
       patente: "IJKL33",
+      duenoId: duenoMaria,
       dueno: "María",
       dias: 4,
       comisionDias: 20000,
@@ -550,6 +553,7 @@ test("reportes.resumen y reportes.porDueno separan comisión, lavado, gastos, pe
     {
       vehiculoId: veh2,
       patente: "EFGH22",
+      duenoId: duenoCarlos,
       dueno: "Carlos",
       dias: 2,
       comisionDias: 25000,
@@ -683,4 +687,29 @@ test("reportes: el efectivo recibido resta del total y del pendiente (persona, v
   await f.db.insert("gastos", { vehiculoId: veh, categoria: "efectivo", monto: 50000, fecha: "2026-11-06", mes: "2026-11", pagado: false });
   const r2 = await reportesMod.resumen._handler(f.ctx, { pin: PIN, mes: "2026-11" });
   assert.equal(r2.totalPendiente, -37000);
+});
+
+test("pagos.pagarPendiente deja al día solo el vehículo y el mes elegidos (efectivo queda descontado)", async () => {
+  const f = fixture();
+  const dueno = await f.db.insert("duenos", { nombre: "Carlos", activo: true });
+  const veh1 = await f.db.insert("vehiculos", { patente: "ABCD11", duenoId: dueno, activo: true });
+  const veh2 = await f.db.insert("vehiculos", { patente: "EFGH22", duenoId: dueno, activo: true });
+  await f.db.insert("arriendos", { vehiculoId: veh1, inicio: "2026-11-02", termino: "2026-11-03", dias: 2, comisionDias: 10000, lavado: 10000, mes: "2026-11", pagado: false });
+  await f.db.insert("gastos", { vehiculoId: veh1, categoria: "bencina", monto: 8000, fecha: "2026-11-03", mes: "2026-11", pagado: false });
+  await f.db.insert("gastos", { vehiculoId: veh1, categoria: "efectivo", monto: 5000, fecha: "2026-11-03", mes: "2026-11", pagado: false });
+  await f.db.insert("gastos", { vehiculoId: veh1, categoria: "bencina", monto: 7000, fecha: "2026-10-03", mes: "2026-10", pagado: false });
+  await f.db.insert("gastos", { vehiculoId: veh2, categoria: "pasajes", monto: 3000, fecha: "2026-11-04", mes: "2026-11", pagado: false });
+
+  const res = await pagosMod.pagarPendiente._handler(f.ctx, { pin: PIN, vehiculoIds: [veh1], mes: "2026-11" });
+  assert.deepEqual(res, { arriendos: 1, gastos: 2, monto: 20000 + 8000 - 5000 });
+
+  const nov = await reportesMod.resumen._handler(f.ctx, { pin: PIN, mes: "2026-11" });
+  const byPat = Object.fromEntries(nov.porVehiculo.map((v) => [v.patente, v]));
+  assert.equal(byPat.ABCD11.pendiente, 0);
+  assert.equal(byPat.EFGH22.pendiente, 3000);
+  const oct = await reportesMod.resumen._handler(f.ctx, { pin: PIN, mes: "2026-10" });
+  assert.equal(oct.totalPendiente, 7000);
+
+  await assert.rejects(() => pagosMod.pagarPendiente._handler(f.ctx, { pin: "0000", vehiculoIds: [veh2] }));
+  await assert.rejects(() => pagosMod.pagarPendiente._handler(f.ctx, { pin: PIN, vehiculoIds: [] }), /al menos un vehículo/);
 });
