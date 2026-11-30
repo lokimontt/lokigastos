@@ -18,6 +18,9 @@ const categoryLabels: Record<Categoria, string> = {
   uber: "Uber", alimentacion: "Alimentación", lavado: "Lavado", comision: "Comisión",
   aceite: "Aceite", cambio_aceite: "Cambio de aceite", mantencion: "Mantención", otros: "Otros",
 };
+// Se registran en Taller (app) con kilometraje, no como gasto por Telegram.
+const tallerCategories = new Set<Categoria>(["cambio_aceite", "mantencion"]);
+const tallerMessage = "Los cambios de aceite y mantenciones se registran en Taller de LokiGastos, con el kilometraje actual y el del próximo cambio.";
 const input = {
   user: v.string(), update: v.number(), text: v.string(), day: v.string(),
   photo: v.optional(v.id("_storage")), callback: v.optional(v.string()),
@@ -105,7 +108,7 @@ function review(draft: Draft, vehicles: Vehicle[], tarifas: Tarifas, candidates?
     buttons = rows(choices.slice(0, 20).map(v => ({label: v.patente, data: `v:${revision}:${v.patente}`})));
     prompt = vehicles.length ? "Elige la patente o escríbela." : "Primero registra un vehículo activo en LokiGastos.";
   } else if (!category) {
-    buttons = rows(Object.entries(categoryLabels).map(([key, label]) => ({label, data: `c:${revision}:${key}`})));
+    buttons = rows(Object.entries(categoryLabels).filter(([key]) => !tallerCategories.has(key as Categoria)).map(([key, label]) => ({label, data: `c:${revision}:${key}`})));
     prompt = "Elige la categoría.";
   } else if (category === "comision" && days === undefined && amount === undefined) {
     buttons = rows([1, 2, 3, 4, 5, 7].map(d => ({
@@ -193,6 +196,11 @@ async function process(ctx: MutationCtx, args: Input, driver: Driver): Promise<R
         text: `Arriendo guardado: ${vehicle.patente} · ${current.days} ${dayLabel} ($${comisionDias.toLocaleString("es-CL")}) + lavado ($${lavado.toLocaleString("es-CL")}) = $${(comisionDias + lavado).toLocaleString("es-CL")}.`,
       };
     }
+    if (action === "s" && current.category && tallerCategories.has(current.category)) {
+      if (current.photo) await ctx.storage.delete(current.photo);
+      await ctx.db.delete("telegramDrafts", current._id);
+      return { text: tallerMessage };
+    }
     if (action === "s" && vehicle && current.amount !== undefined && current.category) {
       await ctx.db.insert("gastos", { vehiculoId: vehicle._id, monto: current.amount, categoria: current.category,
         fecha: current.day, mes: current.day.slice(0, 7), fotoId: current.photo, pagado: false,
@@ -201,7 +209,7 @@ async function process(ctx: MutationCtx, args: Input, driver: Driver): Promise<R
       return { text: `Gasto guardado: ${vehicle.patente} · ${categoryLabels[current.category]} · $${current.amount.toLocaleString("es-CL")}.` };
     }
     if (action === "v") draft.vehicle = vehicles.find(v => v.patente === value)?._id;
-    if (action === "c" && Object.hasOwn(categoryLabels, value)) {
+    if (action === "c" && Object.hasOwn(categoryLabels, value) && !tallerCategories.has(value as Categoria)) {
       draft.category = value as Categoria;
       applyComisionAmount(draft, tarifas);
     }
@@ -233,7 +241,9 @@ async function process(ctx: MutationCtx, args: Input, driver: Driver): Promise<R
       return { ...original, text: "Hay un gasto abierto con datos distintos. Guarda o descarta ese gasto y vuelve a enviar el nuevo.\n" + original.text };
     }
     if (parsed.problem) feedback = parsed.problem;
-    else {
+    else if (parsed.category && tallerCategories.has(parsed.category)) {
+      return { text: tallerMessage + (current ? "\n" + review(current, vehicles, tarifas).text : "") };
+    } else {
       if (parsed.amount !== undefined && Number.isSafeInteger(parsed.amount) && parsed.amount > 0) {
         draft.amount = parsed.amount;
         draft.amountFromReceipt = false;

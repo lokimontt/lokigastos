@@ -215,3 +215,22 @@ test("saving an arriendo deletes any unused draft photo from storage", async () 
   assert.match(saved.text, /Arriendo guardado: VRJD89 · 2 días/);
   assert.deepEqual(f.deletedPhotos, ["unused-photo"]);
 });
+
+test("cambio de aceite y mantención se derivan a Taller y no se guardan como gasto", async () => {
+  const f = fixture();
+  await f.inviteDriver();
+  await f.db.insert("vehiculos", { patente: "TTGV44", marca: "MG", modelo: "ZS", activo: true });
+  for (const [update, text] of [[2, "cambio de aceite 45000 mg azul"], [3, "mantencion 80000 mg azul"]]) {
+    const reply = await f.send(update, { text });
+    assert.match(reply.text, /se registran en Taller/);
+  }
+  assert.equal(f.table("telegramDrafts").size, 0);
+  const pickCat = await f.send(4, { text: "mg azul" });
+  const labels = pickCat.buttons.flat().map(b => b.label);
+  assert.ok(!labels.includes("Cambio de aceite") && !labels.includes("Mantención"));
+  assert.ok(labels.includes("Aceite"));
+  await f.send(5, { callback: "c:4:cambio_aceite" });
+  const [draft] = f.table("telegramDrafts").values();
+  assert.equal(draft.category, undefined);
+  assert.equal(f.table("gastos").size, 0);
+});

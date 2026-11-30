@@ -11,16 +11,18 @@ export const categoriaGasto = v.union(
   v.literal("alimentacion"),
   v.literal("lavado"),
   v.literal("comision"),
-  // Gastos del vehículo (mantención)
+  // Gastos del vehículo (nota: cambio_aceite y mantencion se registran en Taller;
+  // se mantienen aquí solo para compatibilidad con registros históricos en gastos)
   v.literal("aceite"),
   v.literal("cambio_aceite"),
   v.literal("mantencion"),
   v.literal("otros"),
 );
 
-// Tipos de intervención en el historial mecánico
+// Tipos de intervención en el historial mecánico (Taller)
 export const tipoMantencion = v.union(
   v.literal("cambio_aceite"),
+  v.literal("mantencion"),
   v.literal("frenos"),
   v.literal("neumaticos"),
   v.literal("bateria"),
@@ -63,6 +65,8 @@ export default defineSchema({
     day: v.string(),
     amount: v.optional(v.number()),
     days: v.optional(v.number()),
+    kilometraje: v.optional(v.number()),
+    proximoKm: v.optional(v.number()),
     amountFromReceipt: v.optional(v.boolean()),
     dateSource: v.optional(v.union(v.literal("default"), v.literal("receipt"), v.literal("text"))),
     category: v.optional(categoriaGasto),

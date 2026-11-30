@@ -26,7 +26,7 @@ type Props = {
 }
 
 const CATS_ENTREGA = CATEGORIAS.filter((c) => c.entrega).map((c) => ({ value: c.value, label: c.label, color: c.color }))
-const CATS_VEHICULO = CATEGORIAS.filter((c) => !c.entrega).map((c) => ({ value: c.value, label: c.label, color: c.color }))
+const CATS_VEHICULO = CATEGORIAS.filter((c) => !c.entrega && !c.taller).map((c) => ({ value: c.value, label: c.label, color: c.color }))
 
 export function Gastos({ preset }: Props) {
   const toast = useToast()
@@ -402,6 +402,7 @@ export function Gastos({ preset }: Props) {
             <Chips ariaLabel="Categoría de entrega" options={CATS_ENTREGA} value={categoria} onChange={setCategoria} />
             <div className="chip-group-label">Vehículo</div>
             <Chips ariaLabel="Categoría del vehículo" options={CATS_VEHICULO} value={categoria} onChange={setCategoria} />
+            <p className="hint">Cambios de aceite y mantenciones se registran en Taller, con el kilometraje.</p>
           </div>
 
           <div className="row">

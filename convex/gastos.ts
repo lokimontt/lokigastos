@@ -98,6 +98,15 @@ function validarMonto(monto: number) {
   }
 }
 
+// Cambio de aceite y mantención se registran en Taller (tabla mantenciones),
+// con kilometraje obligatorio. En gastos solo quedan los registros históricos.
+const CATEGORIAS_TALLER = new Set<Doc<"gastos">["categoria"]>(["cambio_aceite", "mantencion"]);
+function rechazarCategoriaTaller(categoria: Doc<"gastos">["categoria"]) {
+  if (CATEGORIAS_TALLER.has(categoria)) {
+    throw new Error("Los cambios de aceite y mantenciones se registran en Taller, con el kilometraje");
+  }
+}
+
 export const create = mutation({
   args: {
     pin: v.string(),
@@ -116,6 +125,7 @@ export const create = mutation({
     if (args.arriendoId !== undefined) {
       await validarArriendo(ctx, args.arriendoId, args.vehiculoId);
     }
+    rechazarCategoriaTaller(args.categoria);
     validarMonto(args.monto);
     if (args.fotoId !== undefined) await assertFotoExiste(ctx, args.fotoId);
     return await ctx.db.insert("gastos", {
@@ -171,7 +181,10 @@ export const update = mutation({
       // Cambió el vehículo: el arriendo anterior debe seguir siendo coherente
       await validarArriendo(ctx, gasto.arriendoId, vehiculoId);
     }
-    if (campos.categoria !== undefined) patch.categoria = campos.categoria;
+    if (campos.categoria !== undefined) {
+      if (campos.categoria !== gasto.categoria) rechazarCategoriaTaller(campos.categoria);
+      patch.categoria = campos.categoria;
+    }
     if (campos.monto !== undefined) {
       validarMonto(campos.monto);
       patch.monto = campos.monto;
