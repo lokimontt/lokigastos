@@ -39,3 +39,20 @@ npx convex env set APP_PIN 1234 --prod   # producción
 ```bash
 npx convex run seed:seedDemo
 ```
+
+## Bot de Telegram para choferes
+
+La integración requiere un bot por ambiente, una cuenta de operador con acceso al proyecto Convex, las dependencias del repositorio y Python 3. Primero sincroniza las funciones del cambio con tu deployment de desarrollo. Usa el nombre exacto que figura en el dashboard de Convex. El script utiliza el dominio HTTPS estándar `<deployment>.convex.site`.
+
+1. Desde la cuenta de Telegram que administrará el bot, abre [@BotFather](https://t.me/BotFather), ejecuta `/newbot` y guarda el token en tu gestor de contraseñas.
+2. Desde la carpeta del proyecto, ejecuta estos comandos en una terminal privada, reemplazando `NOMBRE-DEL-DEPLOYMENT` por el nombre real. `setup` muestra el bot y el destino para verificarlos, solicita el token sin mostrarlo, configura los secretos en Convex y registra el webhook. Puedes repetir el comando si se interrumpe. `status` comprueba el destino registrado en Telegram. Ninguno de los dos comandos envía mensajes de chat.
+
+   ```bash
+   python3 scripts/telegram.py setup --deployment NOMBRE-DEL-DEPLOYMENT
+   python3 scripts/telegram.py status --deployment NOMBRE-DEL-DEPLOYMENT
+   python3 scripts/telegram.py invite --deployment NOMBRE-DEL-DEPLOYMENT --name "Viviana"
+   ```
+
+3. Comparte el enlace de invitación únicamente con esa persona. La primera cuenta que lo abra y pulse **Iniciar** podrá vincularse. Si vence, genera uno nuevo. El operador crea las invitaciones desde el CLI autenticado.
+4. En desarrollo, prueba un gasto con una patente existente y una foto de boleta. Confirma en el chat y revisa que aparezca una sola vez en **Gastos**, con el monto y el respaldo correctos. Prueba también cancelar otro gasto, reutilizar la invitación desde otra cuenta y volver a pulsar un botón de confirmación antiguo. Ninguna de estas pruebas debería crear un segundo gasto.
+5. Una vez validado en desarrollo, despliega las funciones en el destino de producción autorizado. Repite `setup` con el bot de producción y crea invitaciones nuevas en ese destino. Cada bot entrega sus mensajes a un solo webhook. Evita compartir un bot entre desarrollo y producción.

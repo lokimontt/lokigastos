@@ -16,7 +16,41 @@ export const categoriaGasto = v.union(
   v.literal("otros"),
 );
 
+export const telegramReply = v.object({
+  text: v.string(),
+  buttons: v.optional(v.array(v.array(v.object({ label: v.string(), data: v.string() })))),
+});
+
 export default defineSchema({
+  telegramInvites: defineTable({
+    code: v.string(),
+    name: v.string(),
+    expiresAt: v.number(),
+  }).index("by_code", ["code"]),
+
+  telegramDrivers: defineTable({
+    user: v.string(),
+    name: v.string(),
+  }).index("by_user", ["user"]),
+
+  telegramDrafts: defineTable({
+    user: v.string(),
+    revision: v.number(),
+    day: v.string(),
+    amount: v.optional(v.number()),
+    category: v.optional(categoriaGasto),
+    vehicle: v.optional(v.id("vehiculos")),
+    photo: v.optional(v.id("_storage")),
+    notes: v.string(),
+  }).index("by_user", ["user"]),
+
+  telegramUpdates: defineTable({
+    update: v.number(),
+    user: v.string(),
+    reply: telegramReply,
+    receivedPhoto: v.optional(v.id("_storage")),
+  }).index("by_update", ["update"]),
+
   // Dueños de vehículos (cada auto puede tener distinto dueño)
   duenos: defineTable({
     nombre: v.string(),
@@ -33,7 +67,8 @@ export default defineSchema({
     activo: v.boolean(),
   })
     .index("by_patente", ["patente"])
-    .index("by_dueno", ["duenoId"]),
+    .index("by_dueno", ["duenoId"])
+    .index("by_activo", ["activo"]),
 
   // Un arriendo = una entrega. Comisión = dias*5000 + 10000 (lavado)
   arriendos: defineTable({
@@ -53,6 +88,8 @@ export default defineSchema({
     .index("by_inicio", ["inicio"]),
 
   gastos: defineTable({
+    telegramUser: v.optional(v.string()),
+    senderNombre: v.optional(v.string()),
     vehiculoId: v.id("vehiculos"),
     arriendoId: v.optional(v.id("arriendos")), // si es gasto de una entrega
     categoria: categoriaGasto,
