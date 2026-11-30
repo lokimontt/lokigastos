@@ -12,6 +12,7 @@ import { MesFilter } from '../components/MesFilter'
 import { BarChart } from '../components/BarChart'
 import { ItemCard, ItemStats } from '../components/ItemCard'
 import { Card, Empty, Loading, Patente, SaldoBadge, TableWrap } from '../components/Ui'
+import { Transferencias } from '../components/Transferencias'
 
 type Props = {
   onVerAlertas?: () => void
@@ -214,6 +215,8 @@ export function Resumen({ onVerAlertas }: Props) {
           </Card>
 
           <PorVehiculo r={r} mes={mes} periodo={periodo} isMobile={isMobile} />
+
+          <Transferencias mes={mes} periodo={periodo} />
         </>
       )}
     </>

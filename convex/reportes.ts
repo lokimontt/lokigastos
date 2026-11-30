@@ -406,13 +406,15 @@ export const mesesDisponibles = query({
   returns: v.array(v.string()),
   handler: async (ctx, args) => {
     requirePin(args.pin);
-    const [arriendos, gastos] = await Promise.all([
+    const [arriendos, gastos, cobros] = await Promise.all([
       ctx.db.query("arriendos").withIndex("by_mes").collect(),
       ctx.db.query("gastos").withIndex("by_mes").collect(),
+      ctx.db.query("cobros").withIndex("by_mes").collect(),
     ]);
     const meses = new Set<string>();
     for (const a of arriendos) meses.add(a.mes);
     for (const g of gastos) meses.add(g.mes);
+    for (const c of cobros) meses.add(c.mes);
     return [...meses].sort((a, b) => (a < b ? 1 : a > b ? -1 : 0));
   },
 });
