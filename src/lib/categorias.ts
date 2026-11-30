@@ -2,7 +2,7 @@ import type { Doc } from '../../convex/_generated/dataModel'
 
 export type Categoria = Doc<'gastos'>['categoria']
 
-export const CATEGORIAS: { value: Categoria; label: string; badge: string; color: string; entrega: boolean; taller?: boolean }[] = [
+export const CATEGORIAS: { value: Categoria; label: string; badge: string; color: string; entrega: boolean; taller?: boolean; saldo?: boolean }[] = [
   { value: 'pasajes', label: 'Pasajes', badge: 'badge-blue', color: '#378ADD', entrega: true },
   { value: 'estacionamiento', label: 'Estacionamiento', badge: 'badge-gray', color: '#888780', entrega: true },
   { value: 'bencina', label: 'Bencina', badge: 'badge-amber', color: '#BA7517', entrega: true },
@@ -14,6 +14,8 @@ export const CATEGORIAS: { value: Categoria; label: string; badge: string; color
   { value: 'cambio_aceite', label: 'Cambio de aceite', badge: 'badge-red', color: '#E24B4A', entrega: false, taller: true },
   { value: 'mantencion', label: 'Mantención', badge: 'badge-red', color: '#A32D2D', entrega: false, taller: true },
   { value: 'otros', label: 'Otros', badge: 'badge-gray', color: '#444441', entrega: false },
+  // No es gasto: efectivo recibido (pago de cliente o abono) que se descuenta del saldo
+  { value: 'efectivo', label: 'Efectivo / abono', badge: 'badge-green', color: '#0F6E56', entrega: false, saldo: true },
 ]
 
 /** Categorías que ya no se registran como gasto: van a Taller (solo históricas). */

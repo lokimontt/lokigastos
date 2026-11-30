@@ -26,7 +26,8 @@ type Props = {
 }
 
 const CATS_ENTREGA = CATEGORIAS.filter((c) => c.entrega).map((c) => ({ value: c.value, label: c.label, color: c.color }))
-const CATS_VEHICULO = CATEGORIAS.filter((c) => !c.entrega && !c.taller).map((c) => ({ value: c.value, label: c.label, color: c.color }))
+const CATS_SALDO = CATEGORIAS.filter((c) => c.saldo).map((c) => ({ value: c.value, label: c.label, color: c.color }))
+const CATS_VEHICULO = CATEGORIAS.filter((c) => !c.entrega && !c.taller && !c.saldo).map((c) => ({ value: c.value, label: c.label, color: c.color }))
 
 export function Gastos({ preset }: Props) {
   const toast = useToast()
@@ -109,7 +110,7 @@ export function Gastos({ preset }: Props) {
       return
     }
     if (!fechaG) {
-      toast('Ingresa la fecha', 'error')
+      toast(categoria === 'comision' ? 'Ingresa la fecha del arriendo' : 'Ingresa la fecha', 'error')
       return
     }
     let fotoId: Id<'_storage'> | undefined
@@ -141,6 +142,21 @@ export function Gastos({ preset }: Props) {
     } finally {
       setGuardando(false)
     }
+  }
+
+  // Comisión: se registra en la fecha del arriendo (si hay arriendo ligado, se toma su inicio)
+  const esComision = categoria === 'comision'
+  const esEfectivo = categoria === 'efectivo'
+  const inicioArriendo = (id: string) => (arriendosVehiculo ?? []).find((a) => a._id === id)?.inicio
+  const elegirCategoria = (c: Categoria) => {
+    setCategoria(c)
+    if (c === 'comision' && categoria !== 'comision') setFechaG(inicioArriendo(arriendoId) ?? '')
+    if (c !== 'comision' && categoria === 'comision' && !fechaG) setFechaG(hoy())
+  }
+  const elegirArriendo = (id: string) => {
+    setArriendoId(id)
+    const inicio = inicioArriendo(id)
+    if (esComision && inicio) setFechaG(inicio)
   }
 
   // ---- lista
@@ -179,7 +195,7 @@ export function Gastos({ preset }: Props) {
     }
   }
 
-  const totalLista = (gastos ?? []).reduce((s, g) => s + g.monto, 0)
+  const totalLista = (gastos ?? []).reduce((s, g) => s + (g.categoria === 'efectivo' ? -g.monto : g.monto), 0)
   const activos = (vehiculos ?? []).filter((v) => v.activo)
   const usarChipsVehiculo = activos.length > 0 && activos.length <= 8
   const hayFiltro = Boolean(mes || fVehiculo || fCategoria)
@@ -232,15 +248,18 @@ export function Gastos({ preset }: Props) {
                 key={g._id}
                 title={
                   <div className="item-amount-row">
-                    <span className="item-amount">{clp(g.monto)}</span>
+                    <span className={'item-amount' + (g.categoria === 'efectivo' ? ' monto-efectivo' : '')}>
+                      {g.categoria === 'efectivo' ? '−' : ''}
+                      {clp(g.monto)}
+                    </span>
                     <CatBadge c={g.categoria} />
                   </div>
                 }
-                right={<PagadoBadge pagado={g.pagado} />}
+                right={<PagadoBadge pagado={g.pagado} efectivo={g.categoria === 'efectivo'} />}
                 actions={
                   <>
                     <button type="button" className={'btn btn-sm' + (g.pagado ? '' : ' btn-green')} onClick={() => togglePagado(g._id, !g.pagado)}>
-                      {g.pagado ? 'Desmarcar' : 'Pagado'}
+                      {g.pagado ? 'Desmarcar' : g.categoria === 'efectivo' ? 'Descontado' : 'Pagado'}
                     </button>
                     <button type="button" className="btn btn-sm btn-danger" onClick={() => onEliminar(g._id, g.monto, g.categoria)}>
                       Eliminar
@@ -296,7 +315,10 @@ export function Gastos({ preset }: Props) {
                     <td>
                       <CatBadge c={g.categoria} />
                     </td>
-                    <td className="num strong">{clp(g.monto)}</td>
+                    <td className={'num strong' + (g.categoria === 'efectivo' ? ' monto-efectivo' : '')}>
+                      {g.categoria === 'efectivo' ? '−' : ''}
+                      {clp(g.monto)}
+                    </td>
                     <td className="wrap-text muted">{g.descripcion || '—'}{g.senderNombre && <div>Registrado por {g.senderNombre} · Telegram</div>}</td>
                     <td>{g.arriendoId ? <span className="badge badge-teal">Sí</span> : <span className="muted">—</span>}</td>
                     <td>
@@ -309,12 +331,12 @@ export function Gastos({ preset }: Props) {
                       )}
                     </td>
                     <td>
-                      <PagadoBadge pagado={g.pagado} />
+                      <PagadoBadge pagado={g.pagado} efectivo={g.categoria === 'efectivo'} />
                     </td>
                     <td>
                       <div className="actions-cell">
                         <button type="button" className={'btn btn-sm' + (g.pagado ? '' : ' btn-green')} onClick={() => togglePagado(g._id, !g.pagado)}>
-                          {g.pagado ? 'Desmarcar' : 'Pagado'}
+                          {g.pagado ? 'Desmarcar' : g.categoria === 'efectivo' ? 'Descontado' : 'Pagado'}
                         </button>
                         <button type="button" className="btn btn-sm btn-danger" onClick={() => onEliminar(g._id, g.monto, g.categoria)}>
                           Eliminar
@@ -385,7 +407,7 @@ export function Gastos({ preset }: Props) {
           {vehiculoId && (arriendosVehiculo === undefined || arriendosVehiculo.length > 0) && (
             <div className="field">
               <label htmlFor="g-arriendo">Entrega / arriendo (opcional)</label>
-              <select id="g-arriendo" value={arriendoId} onChange={(e) => setArriendoId(e.target.value)}>
+              <select id="g-arriendo" value={arriendoId} onChange={(e) => elegirArriendo(e.target.value)}>
                 <option value="">Sin arriendo (gasto del vehículo)</option>
                 {(arriendosVehiculo ?? []).map((a) => (
                   <option key={a._id} value={a._id}>
@@ -399,10 +421,18 @@ export function Gastos({ preset }: Props) {
           <div className="field">
             <label id="g-cat-label">Categoría</label>
             <div className="chip-group-label">Entrega</div>
-            <Chips ariaLabel="Categoría de entrega" options={CATS_ENTREGA} value={categoria} onChange={setCategoria} />
+            <Chips ariaLabel="Categoría de entrega" options={CATS_ENTREGA} value={categoria} onChange={elegirCategoria} />
             <div className="chip-group-label">Vehículo</div>
-            <Chips ariaLabel="Categoría del vehículo" options={CATS_VEHICULO} value={categoria} onChange={setCategoria} />
-            <p className="hint">Cambios de aceite y mantenciones se registran en Taller, con el kilometraje.</p>
+            <Chips ariaLabel="Categoría del vehículo" options={CATS_VEHICULO} value={categoria} onChange={elegirCategoria} />
+            <div className="chip-group-label">Saldo</div>
+            <Chips ariaLabel="Efectivo recibido" options={CATS_SALDO} value={categoria} onChange={elegirCategoria} />
+            {esEfectivo ? (
+              <p className="hint">
+                Efectivo que te pagó un cliente o un abono que recibiste. No es un gasto: se descuenta de tu saldo pendiente.
+              </p>
+            ) : (
+              <p className="hint">Cambios de aceite y mantenciones se registran en Taller, con el kilometraje.</p>
+            )}
           </div>
 
           <div className="row">
@@ -411,8 +441,9 @@ export function Gastos({ preset }: Props) {
               <MontoInput id="g-monto" value={monto} onChange={setMonto} required />
             </div>
             <div className="field">
-              <label htmlFor="g-fecha">Fecha</label>
+              <label htmlFor="g-fecha">{esComision ? 'Fecha del arriendo' : 'Fecha'}</label>
               <input id="g-fecha" type="date" value={fechaG} onChange={(e) => setFechaG(e.target.value)} required />
+              {esComision && <p className="hint">La comisión queda en el mes de esta fecha.</p>}
             </div>
           </div>
 

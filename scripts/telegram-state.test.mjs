@@ -152,28 +152,35 @@ test("comision with days can be saved as an arriendo with lavado", async () => {
   const f = fixture();
   await f.inviteDriver();
   const vehicle = await f.db.insert("vehiculos", { patente: "TTGV44", marca: "MG", modelo: "ZS", activo: true });
-  const draftReply = await f.send(2, { text: "comision 3 dias mg azul" });
+  const askDay = await f.send(2, { text: "comision 3 dias mg azul" });
+  assert.match(askDay.text, /Qué día empezó el arriendo/);
+  const dayButtons = askDay.buttons.flat().map(b => b.data);
+  assert.deepEqual(dayButtons.slice(0, 4), ["f:2:2026-11-29", "f:2:2026-11-28", "f:2:2026-11-27", "f:2:2026-11-26"]);
+  const early = await f.send(3, { callback: "a:2" });
+  assert.match(early.text, /Falta la fecha del arriendo/);
+  assert.equal(f.table("arriendos").size, 0);
+  const draftReply = await f.send(4, { callback: "f:2:2026-11-27" });
   assert.match(draftReply.text, /3 días \(\$15\.000\) \+ lavado \(\$10\.000\) = \$25\.000/);
   const buttons = draftReply.buttons.flat();
-  const arriendoBtn = buttons.find(b => b.data === "a:2");
-  const soloBtn = buttons.find(b => b.data === "s:2");
+  const arriendoBtn = buttons.find(b => b.data === "a:4");
+  const soloBtn = buttons.find(b => b.data === "s:4");
   assert.ok(arriendoBtn);
   assert.ok(soloBtn);
   assert.match(arriendoBtn.label, /Guardar arriendo/);
   assert.match(soloBtn.label, /Guardar solo comisión/);
 
-  const conflict = await f.send(3, { text: "comision 4 dias mg azul" });
+  const conflict = await f.send(5, { text: "comision 4 dias mg azul" });
   assert.match(conflict.text, /datos distintos/);
 
-  const saved = await f.send(4, { callback: "a:2" });
+  const saved = await f.send(6, { callback: "a:4" });
   assert.match(saved.text, /Arriendo guardado: TTGV44 · 3 días \(\$15\.000\) \+ lavado \(\$10\.000\) = \$25\.000\./);
   assert.equal(f.table("telegramDrafts").size, 0);
   assert.equal(f.table("gastos").size, 0);
   assert.equal(f.table("arriendos").size, 1);
   const [arriendo] = f.table("arriendos").values();
   assert.equal(arriendo.vehiculoId, vehicle);
-  assert.equal(arriendo.inicio, "2026-11-29");
-  assert.equal(arriendo.termino, "2026-12-01");
+  assert.equal(arriendo.inicio, "2026-11-27");
+  assert.equal(arriendo.termino, "2026-11-29");
   assert.equal(arriendo.dias, 3);
   assert.equal(arriendo.comisionDias, 15000);
   assert.equal(arriendo.lavado, 10000);
@@ -193,9 +200,11 @@ test("tapping Comisión and a day button can save solo comisión as a gastos row
   const day3 = pickDays.buttons.flat().find(b => b.data === "d:3:3");
   assert.ok(day3);
   assert.equal(day3.label, "3 días");
-  const ready = await f.send(4, { callback: day3.data });
+  const askDay = await f.send(4, { callback: day3.data });
+  assert.match(askDay.text, /Qué día empezó el arriendo/);
+  const ready = await f.send(5, { text: "28/11" });
   assert.match(ready.text, /3 días \(\$15\.000\) \+ lavado \(\$10\.000\) = \$25\.000/);
-  const saved = await f.send(5, { callback: "s:4" });
+  const saved = await f.send(6, { callback: "s:5" });
   assert.match(saved.text, /Gasto guardado: VLWJ29 · Comisión · \$15\.000\./);
   assert.equal(f.table("arriendos").size, 0);
   assert.equal(f.table("gastos").size, 1);
@@ -203,6 +212,8 @@ test("tapping Comisión and a day button can save solo comisión as a gastos row
   assert.equal(expense.vehiculoId, vehicle);
   assert.equal(expense.categoria, "comision");
   assert.equal(expense.monto, 15000);
+  assert.equal(expense.fecha, "2026-11-28");
+  assert.equal(expense.mes, "2026-11");
   assert.equal(f.table("telegramDrafts").size, 0);
 });
 
@@ -210,7 +221,7 @@ test("saving an arriendo deletes any unused draft photo from storage", async () 
   const f = fixture();
   await f.inviteDriver();
   await f.db.insert("vehiculos", { patente: "VRJD89", modelo: "Jolion", activo: true });
-  await f.send(2, { photo: "unused-photo", text: "arriendo 2 dias jolion gris" });
+  await f.send(2, { photo: "unused-photo", text: "arriendo 2 dias jolion gris 25/11" });
   const saved = await f.send(3, { callback: "a:2" });
   assert.match(saved.text, /Arriendo guardado: VRJD89 · 2 días/);
   assert.deepEqual(f.deletedPhotos, ["unused-photo"]);
@@ -233,4 +244,19 @@ test("cambio de aceite y mantención se derivan a Taller y no se guardan como ga
   const [draft] = f.table("telegramDrafts").values();
   assert.equal(draft.category, undefined);
   assert.equal(f.table("gastos").size, 0);
+});
+
+test("efectivo o abono se guarda como efectivo, y 'pagado en efectivo' no cambia la categoría", async () => {
+  const f = fixture();
+  await f.inviteDriver();
+  await f.db.insert("vehiculos", { patente: "TTGV44", marca: "MG", modelo: "ZS", activo: true });
+  const draft = await f.send(2, { text: "efectivo 40000 mg azul" });
+  assert.match(draft.text, /Efectivo \/ abono/);
+  const saved = await f.send(3, { callback: "s:2" });
+  assert.match(saved.text, /Efectivo registrado: TTGV44 · \$40\.000\. Se descontará/);
+  const [row] = f.table("gastos").values();
+  assert.equal(row.categoria, "efectivo");
+  assert.equal(row.monto, 40000);
+  const bencina = await f.send(4, { text: "bencina pagada en efectivo 15000 mg azul" });
+  assert.match(bencina.text, /Bencina/);
 });

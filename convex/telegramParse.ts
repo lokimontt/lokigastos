@@ -11,6 +11,8 @@ const categoryPatterns = {
   aceite: /\baceite\b/,
   mantencion: /\b(mantencion|mantenimiento|taller)\b/,
   otros: /\botros?\b/,
+  // Efectivo recibido de un cliente o abono: se descuenta del saldo.
+  efectivo: /\b(efectivo|abonos?)\b/,
 };
 
 export type Categoria = keyof typeof categoryPatterns;
@@ -98,6 +100,10 @@ export function parseExpense<ID extends string>(text: string, vehicles: readonly
     && !(c === "aceite" && categoryPatterns.cambio_aceite.test(rest))
     && !(c === "lavado" && categoryPatterns.comision.test(rest))
   );
+  // «bencina pagada en efectivo» es bencina: efectivo solo cuenta si va solo.
+  if (categories.length > 1 && categories.includes("efectivo")) {
+    categories.splice(categories.indexOf("efectivo"), 1);
+  }
   if (categories.length > 1) return fail("Veo varias categorías. Envíame un gasto a la vez para asignar bien los montos.");
   if (categories.length) result.category = categories[0];
 

@@ -17,7 +17,11 @@ const categoryLabels: Record<Categoria, string> = {
   pasajes: "Pasajes", estacionamiento: "Estacionamiento", bencina: "Bencina",
   uber: "Uber", alimentacion: "Alimentación", lavado: "Lavado", comision: "Comisión",
   aceite: "Aceite", cambio_aceite: "Cambio de aceite", mantencion: "Mantención", otros: "Otros",
+  efectivo: "Efectivo / abono",
 };
+function shortDay(day: string) {
+  return day.slice(8, 10) + "/" + day.slice(5, 7);
+}
 // Se registran en Taller (app) con kilometraje, no como gasto por Telegram.
 const tallerCategories = new Set<Categoria>(["cambio_aceite", "mantencion"]);
 const tallerMessage = "Los cambios de aceite y mantenciones se registran en Taller de LokiGastos, con el kilometraje actual y el del próximo cambio.";
@@ -92,7 +96,7 @@ function rows(buttons: Button[]) {
   return result;
 }
 
-function review(draft: Draft, vehicles: Vehicle[], tarifas: Tarifas, candidates?: string[]): Reply {
+function review(draft: Draft, vehicles: Vehicle[], tarifas: Tarifas, candidates?: string[], today: string = draft.day): Reply {
   const {revision, category, amount, days, day, photo} = draft;
   const vehicle = vehicles.find(v => v._id === draft.vehicle);
   const dayText = days !== undefined ? `${days} ${days === 1 ? "día" : "días"}` : undefined;
@@ -125,6 +129,15 @@ function review(draft: Draft, vehicles: Vehicle[], tarifas: Tarifas, candidates?
   } else if (amount === undefined) {
     buttons = [];
     prompt = "Escribe el monto en pesos.";
+  } else if (category === "comision" && draft.dateSource !== "text") {
+    // La comisión se registra en la fecha del arriendo, no en la del mensaje.
+    const base = draft.dateSource === "default" ? day : today;
+    buttons = rows([0, 1, 2, 3].map(offset => {
+      const d = addDays(base, -offset);
+      const label = shortDay(d) + (offset === 0 ? " (hoy)" : offset === 1 ? " (ayer)" : "");
+      return {label, data: `f:${revision}:${d}`};
+    }));
+    prompt = "¿Qué día empezó el arriendo? Elige la fecha o escríbela (DD/MM).";
   } else if (category === "comision" && days !== undefined) {
     const comisionDias = days * tarifas.tarifaDia;
     const total = comisionDias + tarifas.tarifaLavado;
@@ -172,6 +185,12 @@ async function process(ctx: MutationCtx, args: Input, driver: Driver): Promise<R
       return { text: "Borrador descartado." };
     }
     const vehicle = vehicles.find(v => v._id === current.vehicle);
+    // Una comisión solo se guarda con la fecha del arriendo confirmada.
+    const missingRentalDay = current.category === "comision" && current.dateSource !== "text";
+    if ((action === "a" || action === "s") && missingRentalDay) {
+      const pending = review(current, vehicles, tarifas, undefined, args.day);
+      return { ...pending, text: "Falta la fecha del arriendo.\n" + pending.text };
+    }
     if (action === "a" && vehicle && current.category === "comision" && current.days !== undefined
       && Number.isSafeInteger(current.days) && current.days >= 1 && current.days <= 60) {
       const comisionDias = current.days * tarifas.tarifaDia;
@@ -206,7 +225,14 @@ async function process(ctx: MutationCtx, args: Input, driver: Driver): Promise<R
         fecha: current.day, mes: current.day.slice(0, 7), fotoId: current.photo, pagado: false,
         descripcion: current.notes || undefined, senderNombre: driver.name, telegramUser: driver.user });
       await ctx.db.delete("telegramDrafts", current._id);
+      if (current.category === "efectivo") {
+        return { text: `Efectivo registrado: ${vehicle.patente} · $${current.amount.toLocaleString("es-CL")}. Se descontará de tu saldo pendiente.` };
+      }
       return { text: `Gasto guardado: ${vehicle.patente} · ${categoryLabels[current.category]} · $${current.amount.toLocaleString("es-CL")}.` };
+    }
+    if (action === "f" && value && validDay(value)) {
+      draft.day = value;
+      draft.dateSource = "text";
     }
     if (action === "v") draft.vehicle = vehicles.find(v => v.patente === value)?._id;
     if (action === "c" && Object.hasOwn(categoryLabels, value) && !tallerCategories.has(value as Categoria)) {
@@ -279,7 +305,7 @@ async function process(ctx: MutationCtx, args: Input, driver: Driver): Promise<R
   }
   if (current) await ctx.db.replace("telegramDrafts", current._id, draft);
   else await ctx.db.insert("telegramDrafts", draft);
-  const response = review(draft, vehicles, tarifas, candidates);
+  const response = review(draft, vehicles, tarifas, candidates, args.day);
   return feedback ? {...response, text: feedback + "\n" + response.text} : response;
 }
 

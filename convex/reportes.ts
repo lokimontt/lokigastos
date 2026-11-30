@@ -38,6 +38,7 @@ type AcumVehiculo = {
   lavado: number;
   comision: number;
   gastos: number;
+  efectivo: number;
   total: number;
   pendiente: number;
 };
@@ -49,6 +50,7 @@ type AcumPersona = {
   lavado: number;
   totalComision: number;
   gastos: number;
+  efectivo: number;
   total: number;
   pendiente: number;
 };
@@ -73,6 +75,7 @@ async function acumularPorVehiculo(ctx: QueryCtx, mes: string | undefined) {
         lavado: 0,
         comision: 0,
         gastos: 0,
+        efectivo: 0,
         total: 0,
         pendiente: 0,
       };
@@ -93,6 +96,11 @@ async function acumularPorVehiculo(ctx: QueryCtx, mes: string | undefined) {
 
   for (const g of gastos) {
     const a = getAcum(g.vehiculoId);
+    if (g.categoria === "efectivo") {
+      a.efectivo += g.monto;
+      if (!g.pagado) a.pendiente -= g.monto;
+      continue;
+    }
     if (g.categoria === "comision") {
       a.comisionDias += g.monto;
       a.comision += g.monto;
@@ -106,7 +114,7 @@ async function acumularPorVehiculo(ctx: QueryCtx, mes: string | undefined) {
   }
 
   for (const a of acum.values()) {
-    a.total = a.comision + a.gastos;
+    a.total = a.comision + a.gastos - a.efectivo;
   }
 
   return { arriendos, gastos, vehiculosById, porVehiculo: [...acum.values()] };
@@ -121,6 +129,7 @@ export const resumen = query({
     comisionLavado: v.number(),
     totalComision: v.number(),
     totalPagarViviana: v.number(),
+    totalEfectivo: v.number(),
     totalPendiente: v.number(),
     arriendos: v.number(),
     porCategoria: v.array(v.object({ categoria: categoriaGasto, total: v.number() })),
@@ -132,6 +141,7 @@ export const resumen = query({
         lavado: v.number(),
         totalComision: v.number(),
         gastos: v.number(),
+        efectivo: v.number(),
         total: v.number(),
         pendiente: v.number(),
       }),
@@ -146,6 +156,7 @@ export const resumen = query({
         lavado: v.number(),
         comision: v.number(),
         gastos: v.number(),
+        efectivo: v.number(),
         total: v.number(),
         pendiente: v.number(),
       }),
@@ -170,6 +181,7 @@ export const resumen = query({
           lavado: 0,
           totalComision: 0,
           gastos: 0,
+          efectivo: 0,
           total: 0,
           pendiente: 0,
         };
@@ -199,10 +211,20 @@ export const resumen = query({
     }
 
     let totalGastos = 0;
+    let totalEfectivo = 0;
     const porCat = new Map<Doc<"gastos">["categoria"], number>();
     for (const g of gastos) {
       porCat.set(g.categoria, (porCat.get(g.categoria) ?? 0) + g.monto);
       const p = getPersona(g.senderNombre);
+      if (g.categoria === "efectivo") {
+        totalEfectivo += g.monto;
+        p.efectivo += g.monto;
+        if (!g.pagado) {
+          totalPendiente -= g.monto;
+          p.pendiente -= g.monto;
+        }
+        continue;
+      }
       if (g.categoria === "comision") {
         comisionDias += g.monto;
         p.comisionDias += g.monto;
@@ -222,7 +244,7 @@ export const resumen = query({
     }
 
     for (const p of personas.values()) {
-      p.total = p.totalComision + p.gastos;
+      p.total = p.totalComision + p.gastos - p.efectivo;
     }
 
     const totalComision = comisionDias + comisionLavado;
@@ -232,7 +254,8 @@ export const resumen = query({
       comisionDias,
       comisionLavado,
       totalComision,
-      totalPagarViviana: totalComision + totalGastos,
+      totalPagarViviana: totalComision + totalGastos - totalEfectivo,
+      totalEfectivo,
       totalPendiente,
       arriendos: arriendos.length,
       porCategoria: [...porCat.entries()]
@@ -254,6 +277,7 @@ export const resumen = query({
           lavado: pv.lavado,
           comision: pv.comision,
           gastos: pv.gastos,
+          efectivo: pv.efectivo,
           total: pv.total,
           pendiente: pv.pendiente,
         }))
@@ -277,6 +301,7 @@ export const porDueno = query({
           lavado: v.number(),
           comision: v.number(),
           gastos: v.number(),
+          efectivo: v.number(),
           total: v.number(),
           pendiente: v.number(),
         }),
@@ -286,6 +311,7 @@ export const porDueno = query({
       lavado: v.number(),
       comision: v.number(),
       gastos: v.number(),
+      efectivo: v.number(),
       total: v.number(),
       pendiente: v.number(),
     }),
@@ -307,6 +333,7 @@ export const porDueno = query({
         lavado: number;
         comision: number;
         gastos: number;
+        efectivo: number;
         total: number;
         pendiente: number;
       }[];
@@ -315,6 +342,7 @@ export const porDueno = query({
       lavado: number;
       comision: number;
       gastos: number;
+      efectivo: number;
       total: number;
       pendiente: number;
     };
@@ -335,6 +363,7 @@ export const porDueno = query({
           lavado: 0,
           comision: 0,
           gastos: 0,
+          efectivo: 0,
           total: 0,
           pendiente: 0,
         };
@@ -348,6 +377,7 @@ export const porDueno = query({
         lavado: pv.lavado,
         comision: pv.comision,
         gastos: pv.gastos,
+        efectivo: pv.efectivo,
         total: pv.total,
         pendiente: pv.pendiente,
       });
@@ -356,6 +386,7 @@ export const porDueno = query({
       d.lavado += pv.lavado;
       d.comision += pv.comision;
       d.gastos += pv.gastos;
+      d.efectivo += pv.efectivo;
       d.total += pv.total;
       d.pendiente += pv.pendiente;
     }

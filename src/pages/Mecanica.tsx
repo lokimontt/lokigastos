@@ -18,17 +18,14 @@ import {
 } from '../lib/mecanica'
 import { comprimirImagen, subirBlob } from '../lib/image'
 import { useToast } from '../lib/toast'
-import { useIsMobile } from '../lib/useMedia'
 import { formatMonto, parseMonto } from '../lib/monto'
 import { useConfirm } from '../lib/confirm'
 import { FotoModal } from '../components/FotoModal'
 import { BottomSheet } from '../components/BottomSheet'
-import { Fab } from '../components/Fab'
 import { Chips } from '../components/Chips'
 import { MontoInput } from '../components/MontoInput'
 import { FotoInput } from '../components/FotoInput'
-import { ItemCard, ItemMeta } from '../components/ItemCard'
-import { Card, Empty, Loading, Patente, TableWrap } from '../components/Ui'
+import { Empty, Loading, Patente } from '../components/Ui'
 
 type Subtab = 'alarmas' | 'historial'
 
@@ -54,16 +51,21 @@ const TIPOS_MANT_CHIPS = TIPOS_MANTENCION.map((t) => ({
 export function Mecanica({ subtabInicial, subtabKey }: Props) {
   const toast = useToast()
   const confirm = useConfirm()
-  const isMobile = useIsMobile()
   const [hoyStr] = useState(() => hoy())
 
-  // ---- subtab activo (sincronizado si se navega desde Resumen → Alertas)
-  const [subtab, setSubtab] = useState<Subtab>(subtabInicial ?? 'alarmas')
+  // ---- secciones desplegables (se abre la pedida al navegar desde Resumen → Alertas)
+  const [abierto, setAbierto] = useState<Record<Subtab, boolean>>(() => ({
+    alarmas: (subtabInicial ?? 'alarmas') === 'alarmas',
+    historial: subtabInicial === 'historial',
+  }))
   const [lastSubtabKey, setLastSubtabKey] = useState<number | undefined>(subtabKey)
   if (subtabKey !== undefined && subtabKey !== lastSubtabKey) {
     setLastSubtabKey(subtabKey)
-    if (subtabInicial) setSubtab(subtabInicial)
+    if (subtabInicial) setAbierto((a) => ({ ...a, [subtabInicial]: true }))
   }
+  const toggleSeccion = (s: Subtab) => setAbierto((a) => ({ ...a, [s]: !a[s] }))
+  const [filaAbierta, setFilaAbierta] = useState<string | null>(null)
+  const toggleFila = (id: string) => setFilaAbierta((f) => (f === id ? null : id))
 
   // ---- filtros compartidos y por subtab
   const [fVehiculo, setFVehiculo] = useState('')
@@ -72,7 +74,6 @@ export function Mecanica({ subtabInicial, subtabKey }: Props) {
 
   // ---- queries
   const vehiculos = usePinQuery(api.vehiculos.list)
-  const alertas = usePinQuery(api.vencimientos.alertasResumen, { hoy: hoyStr })
   const vencimientos = usePinQuery(api.vencimientos.list, {
     vehiculoId: fVehiculo ? (fVehiculo as Id<'vehiculos'>) : undefined,
     soloPendientes,
@@ -459,6 +460,9 @@ export function Mecanica({ subtabInicial, subtabKey }: Props) {
   const vencidosLista = (vencimientos ?? []).filter((v) => v.estado === 'vencido').length
   const porVencerLista = (vencimientos ?? []).filter((v) => v.estado === 'por_vencer').length
   const totalInvertido = (mantenciones ?? []).reduce((s, m) => s + (m.costo ?? 0), 0)
+  const sinKm = (mantenciones ?? []).filter(
+    (m) => m.tipo === 'cambio_aceite' && (m.kilometraje === undefined || m.proximoKm === undefined),
+  ).length
 
   const avisoOpciones = (AVISO_BASE.includes(vAvisar) ? AVISO_BASE : [...AVISO_BASE, vAvisar].sort((a, b) => a - b)).map(
     (d) => ({ value: String(d), label: `${d} días` }),
@@ -481,32 +485,6 @@ export function Mecanica({ subtabInicial, subtabKey }: Props) {
 
   return (
     <>
-      <div className="segmented" role="tablist" aria-label="Secciones de taller">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={subtab === 'alarmas'}
-          className={'segmented-btn' + (subtab === 'alarmas' ? ' active' : '')}
-          onClick={() => setSubtab('alarmas')}
-        >
-          <span>Alarmas y vencimientos</span>
-          {alertas && alertas.totalAlertas > 0 && (
-            <span className={'segmented-badge ' + (alertas.vencidos > 0 ? 'danger' : 'warn')}>
-              {alertas.totalAlertas}
-            </span>
-          )}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={subtab === 'historial'}
-          className={'segmented-btn' + (subtab === 'historial' ? ' active' : '')}
-          onClick={() => setSubtab('historial')}
-        >
-          <span>Historial mecánico</span>
-        </button>
-      </div>
-
       {activos.length > 0 && (
         <div className="filter-stack">
           <Chips
@@ -519,146 +497,106 @@ export function Mecanica({ subtabInicial, subtabKey }: Props) {
         </div>
       )}
 
-      {subtab === 'alarmas' ? (
-        <Card
-          title="Alarmas y vencimientos"
-          right={
-            vencimientos && vencimientos.length > 0 ? (
-              <span className="muted" style={{ fontWeight: 400, fontSize: 12 }}>
-                {vencimientos.length} registro{vencimientos.length === 1 ? '' : 's'}
-              </span>
-            ) : null
-          }
+      {/* Sección desplegable: Alarmas y vencimientos */}
+      <section className={'acc' + (abierto.alarmas ? ' open' : '')}>
+        <button
+          type="button"
+          className="acc-head"
+          aria-expanded={abierto.alarmas}
+          aria-controls="acc-alarmas"
+          onClick={() => toggleSeccion('alarmas')}
         >
-          <div className="filter-stack">
-            <Chips
-              ariaLabel="Estado de vencimientos"
-              options={[
-                { value: 'pendientes', label: 'Pendientes' },
-                { value: 'todos', label: 'Todos (incluye cumplidos)' },
-              ]}
-              value={soloPendientes ? 'pendientes' : 'todos'}
-              onChange={(val) => setSoloPendientes(val === 'pendientes')}
-            />
-            {(vencidosLista > 0 || porVencerLista > 0) && (
-              <div className="alert-strip" role="status">
-                {vencidosLista > 0 && (
-                  <span className="badge badge-red">
-                    {vencidosLista} vencido{vencidosLista === 1 ? '' : 's'}
+          <span className="acc-icon acc-icon-amber" aria-hidden="true">
+            🔔
+          </span>
+          <span className="acc-text">
+            <span className="acc-title">Alarmas y vencimientos</span>
+            <span className="acc-sub">
+              {vencimientos === undefined ? (
+                'Cargando…'
+              ) : (
+                <>
+                  <span>
+                    {vencimientos.length} {soloPendientes ? 'pendiente' : 'registro'}
+                    {vencimientos.length === 1 ? '' : 's'}
                   </span>
-                )}
-                {porVencerLista > 0 && <span className="badge badge-amber">{porVencerLista} por vencer</span>}
-              </div>
-            )}
-          </div>
+                  {vencidosLista > 0 && (
+                    <span className="badge badge-red">
+                      {vencidosLista} vencido{vencidosLista === 1 ? '' : 's'}
+                    </span>
+                  )}
+                  {porVencerLista > 0 && <span className="badge badge-amber">{porVencerLista} por vencer</span>}
+                </>
+              )}
+            </span>
+          </span>
+          <Chevron />
+        </button>
 
-          {vencimientos === undefined ? (
-            <Loading />
-          ) : vencimientos.length === 0 ? (
-            <Empty
-              icon="🔔"
-              hint={
-                fVehiculo || soloPendientes
-                  ? 'Prueba viendo todos los vehículos o toca + para agregar una alarma.'
-                  : 'Toca + para registrar permiso de circulación, revisión técnica, SOAP o seguro.'
-              }
-            >
-              {soloPendientes ? 'Sin vencimientos pendientes' : 'Sin vencimientos registrados'}
-            </Empty>
-          ) : isMobile ? (
-            <div className="item-list">
-              {vencimientos.map((v) => {
-                const info = tipoVencInfo(v.tipo)
-                return (
-                  <ItemCard
-                    key={v._id}
-                    muted={v.completado}
-                    title={
-                      <div className="item-title-stack">
-                        <div className="item-amount-row">
-                          <Patente p={v.vehiculo.patente} />
-                          <span className={'badge ' + info.badge}>{info.label}</span>
-                        </div>
-                        <span className="item-name">{vencimientoNombre(v.tipo, v.titulo)}</span>
-                      </div>
-                    }
-                    right={
-                      <span className={'badge ' + estadoVencBadge(v.estado)}>
-                        {diasTexto(v.diasRestantes, v.completado)}
-                      </span>
-                    }
-                    actions={
-                      <>
-                        <button
-                          type="button"
-                          className={'btn btn-sm' + (v.completado ? '' : ' btn-green')}
-                          onClick={() => abrirRenovar(v)}
-                        >
-                          Renovar
-                        </button>
-                        <button type="button" className="btn btn-sm" onClick={() => toggleCompletadoVenc(v)}>
-                          {v.completado ? 'Reabrir' : 'Cumplido'}
-                        </button>
-                        <button type="button" className="btn btn-sm" onClick={() => abrirEditarVenc(v)}>
-                          Editar
-                        </button>
-                        <button type="button" className="btn btn-sm btn-danger" onClick={() => onEliminarVenc(v)}>
-                          Eliminar
-                        </button>
-                      </>
-                    }
-                  >
-                    <ItemMeta>
-                      <span>Vence {fecha(v.fechaVencimiento)}</span>
-                      <span>Aviso {v.avisarDiasAntes}d antes</span>
-                      <span>{v.dueno.nombre}</span>
-                    </ItemMeta>
-                    {v.notas && <div className="item-desc">{v.notas}</div>}
-                  </ItemCard>
-                )
-              })}
+        {abierto.alarmas && (
+          <div className="acc-body" id="acc-alarmas">
+            <div className="acc-tools">
+              <Chips
+                ariaLabel="Estado de vencimientos"
+                options={[
+                  { value: 'pendientes', label: 'Pendientes' },
+                  { value: 'todos', label: 'Todos' },
+                ]}
+                value={soloPendientes ? 'pendientes' : 'todos'}
+                onChange={(val) => setSoloPendientes(val === 'pendientes')}
+              />
+              <button type="button" className="btn btn-sm btn-primary" onClick={abrirNuevoVenc}>
+                + Agregar
+              </button>
             </div>
-          ) : (
-            <TableWrap>
-              <table>
-                <thead>
-                  <tr>
-                    <th>Patente</th>
-                    <th>Documento / alarma</th>
-                    <th>Vencimiento</th>
-                    <th>Estado</th>
-                    <th>Aviso</th>
-                    <th>Notas</th>
-                    <th></th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {vencimientos.map((v) => {
-                    const info = tipoVencInfo(v.tipo)
-                    return (
-                      <tr key={v._id} style={{ opacity: v.completado ? 0.6 : 1 }}>
-                        <td>
-                          <Patente p={v.vehiculo.patente} />
-                        </td>
-                        <td className="wrap-text">
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                            <span className="strong">{vencimientoNombre(v.tipo, v.titulo)}</span>
-                            <span className={'badge ' + info.badge}>{info.label}</span>
-                          </div>
-                          <div className="muted" style={{ fontSize: 12 }}>
-                            {v.dueno.nombre}
-                          </div>
-                        </td>
-                        <td>{fecha(v.fechaVencimiento)}</td>
-                        <td>
-                          <span className={'badge ' + estadoVencBadge(v.estado)}>
-                            {diasTexto(v.diasRestantes, v.completado)}
+
+            {vencimientos === undefined ? (
+              <Loading />
+            ) : vencimientos.length === 0 ? (
+              <Empty
+                icon="🔔"
+                hint={
+                  fVehiculo || soloPendientes
+                    ? 'Prueba viendo todos o toca «+ Agregar».'
+                    : 'Toca «+ Agregar» para registrar permiso de circulación, revisión técnica, SOAP o seguro.'
+                }
+              >
+                {soloPendientes ? 'Sin vencimientos pendientes' : 'Sin vencimientos registrados'}
+              </Empty>
+            ) : (
+              <ul className="lst">
+                {vencimientos.map((v) => {
+                  const info = tipoVencInfo(v.tipo)
+                  const abiertaFila = filaAbierta === v._id
+                  return (
+                    <li key={v._id} className={'lrow' + (v.completado ? ' lrow-muted' : '') + (abiertaFila ? ' open' : '')}>
+                      <button
+                        type="button"
+                        className="lrow-btn"
+                        aria-expanded={abiertaFila}
+                        onClick={() => toggleFila(v._id)}
+                      >
+                        <span className="lrow-dot" style={{ background: info.color }} aria-hidden="true" />
+                        <span className="lrow-main">
+                          <span className="lrow-title">
+                            <Patente p={v.vehiculo.patente} />
+                            <span className="lrow-name">{vencimientoNombre(v.tipo, v.titulo)}</span>
                           </span>
-                        </td>
-                        <td className="muted">{v.avisarDiasAntes} días</td>
-                        <td className="wrap-text muted">{v.notas || '—'}</td>
-                        <td>
-                          <div className="actions-cell">
+                          <span className="lrow-sub">Vence {fecha(v.fechaVencimiento)}</span>
+                        </span>
+                        <span className={'badge ' + estadoVencBadge(v.estado)}>
+                          {diasTexto(v.diasRestantes, v.completado)}
+                        </span>
+                        <Chevron small />
+                      </button>
+                      {abiertaFila && (
+                        <div className="lrow-detail">
+                          <div className="lrow-meta">
+                            <span>{v.dueno.nombre}</span>
+                            <span>Aviso {v.avisarDiasAntes} días antes</span>
+                          </div>
+                          {v.notas && <div className="item-desc">{v.notas}</div>}
+                          <div className="lrow-actions">
                             <button
                               type="button"
                               className={'btn btn-sm' + (v.completado ? '' : ' btn-green')}
@@ -676,29 +614,55 @@ export function Mecanica({ subtabInicial, subtabKey }: Props) {
                               Eliminar
                             </button>
                           </div>
-                        </td>
-                      </tr>
-                    )
-                  })}
-                </tbody>
-              </table>
-            </TableWrap>
-          )}
-        </Card>
-      ) : (
-        <Card
-          title="Historial mecánico"
-          right={
-            mantenciones && mantenciones.length > 0 ? (
-              <span className="muted" style={{ fontWeight: 400, fontSize: 12 }}>
-                {mantenciones.length} trabajo{mantenciones.length === 1 ? '' : 's'}
-                {totalInvertido > 0 ? ' · ' + clp(totalInvertido) : ''}
-              </span>
-            ) : null
-          }
+                        </div>
+                      )}
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* Sección desplegable: Historial mecánico */}
+      <section className={'acc' + (abierto.historial ? ' open' : '')}>
+        <button
+          type="button"
+          className="acc-head"
+          aria-expanded={abierto.historial}
+          aria-controls="acc-historial"
+          onClick={() => toggleSeccion('historial')}
         >
-          <div className="filter-stack">
-            <div className="filter-row">
+          <span className="acc-icon acc-icon-blue" aria-hidden="true">
+            🔧
+          </span>
+          <span className="acc-text">
+            <span className="acc-title">Historial mecánico</span>
+            <span className="acc-sub">
+              {mantenciones === undefined ? (
+                'Cargando…'
+              ) : (
+                <>
+                  <span>
+                    {mantenciones.length} trabajo{mantenciones.length === 1 ? '' : 's'}
+                  </span>
+                  {totalInvertido > 0 && <span className="strong">{clp(totalInvertido)}</span>}
+                  {sinKm > 0 && (
+                    <span className="badge badge-amber">
+                      {sinKm} sin kilometraje
+                    </span>
+                  )}
+                </>
+              )}
+            </span>
+          </span>
+          <Chevron />
+        </button>
+
+        {abierto.historial && (
+          <div className="acc-body" id="acc-historial">
+            <div className="acc-tools">
               <select
                 id="f-tipo-mant"
                 value={fTipoMant}
@@ -712,171 +676,104 @@ export function Mecanica({ subtabInicial, subtabKey }: Props) {
                   </option>
                 ))}
               </select>
+              <button type="button" className="btn btn-sm btn-primary" onClick={abrirNuevaMant}>
+                + Registrar
+              </button>
             </div>
-          </div>
 
-          {mantenciones === undefined ? (
-            <Loading />
-          ) : mantenciones.length === 0 ? (
-            <Empty
-              icon="🔧"
-              hint={
-                fVehiculo || fTipoMant
-                  ? 'Prueba cambiando los filtros o toca + para registrar un trabajo.'
-                  : 'Toca + para registrar cambios de aceite, frenos, neumáticos o reparaciones.'
-              }
-            >
-              {fVehiculo || fTipoMant ? 'Sin registros con estos filtros' : 'Sin mantenciones registradas'}
-            </Empty>
-          ) : isMobile ? (
-            <div className="item-list">
-              {mantenciones.map((m) => {
-                const info = tipoMantInfo(m.tipo)
-                const proxParts = [
-                  m.proximoKm !== undefined ? kmTexto(m.proximoKm) : null,
-                  m.proximaFecha ? fecha(m.proximaFecha) : null,
-                ].filter(Boolean)
-                return (
-                  <ItemCard
-                    key={m._id}
-                    title={
-                      <div className="item-title-stack">
-                        <div className="item-amount-row">
-                          <Patente p={m.vehiculo.patente} />
-                          <span className={'badge ' + info.badge}>{info.label}</span>
-                        </div>
-                        <span className="item-name">{m.descripcion}</span>
-                      </div>
-                    }
-                    right={
-                      m.costo !== undefined && m.costo > 0 ? (
-                        <span className="item-amount-sm">{clp(m.costo)}</span>
-                      ) : (
-                        <span className="muted" style={{ fontSize: 12 }}>
-                          {fecha(m.fecha)}
+            {mantenciones === undefined ? (
+              <Loading />
+            ) : mantenciones.length === 0 ? (
+              <Empty
+                icon="🔧"
+                hint={
+                  fVehiculo || fTipoMant
+                    ? 'Prueba cambiando los filtros o toca «+ Registrar».'
+                    : 'Toca «+ Registrar» para anotar cambios de aceite, frenos, neumáticos o reparaciones.'
+                }
+              >
+                {fVehiculo || fTipoMant ? 'Sin registros con estos filtros' : 'Sin mantenciones registradas'}
+              </Empty>
+            ) : (
+              <ul className="lst">
+                {mantenciones.map((m) => {
+                  const info = tipoMantInfo(m.tipo)
+                  const abiertaFila = filaAbierta === m._id
+                  const faltaKm = m.tipo === 'cambio_aceite' && (m.kilometraje === undefined || m.proximoKm === undefined)
+                  const proxParts = [
+                    m.proximoKm !== undefined ? kmTexto(m.proximoKm) : null,
+                    m.proximaFecha ? fecha(m.proximaFecha) : null,
+                  ].filter(Boolean)
+                  return (
+                    <li key={m._id} className={'lrow' + (abiertaFila ? ' open' : '')}>
+                      <button
+                        type="button"
+                        className="lrow-btn"
+                        aria-expanded={abiertaFila}
+                        onClick={() => toggleFila(m._id)}
+                      >
+                        <span className="lrow-dot" style={{ background: info.color }} aria-hidden="true" />
+                        <span className="lrow-main">
+                          <span className="lrow-title">
+                            <Patente p={m.vehiculo.patente} />
+                            <span className="lrow-name">{info.label}</span>
+                          </span>
+                          <span className="lrow-sub">
+                            {fecha(m.fecha)}
+                            {m.kilometraje !== undefined && ' · ' + kmTexto(m.kilometraje)}
+                            {proxParts.length > 0 && ' · próximo ' + proxParts.join(' / ')}
+                          </span>
                         </span>
-                      )
-                    }
-                    actions={
-                      <>
-                        <button type="button" className="btn btn-sm" onClick={() => abrirEditarMant(m)}>
-                          Editar
-                        </button>
-                        <button type="button" className="btn btn-sm btn-danger" onClick={() => onEliminarMant(m)}>
-                          Eliminar
-                        </button>
-                      </>
-                    }
-                  >
-                    <div className="item-body">
-                      <div className="item-body-text">
-                        <ItemMeta>
-                          <span>{fecha(m.fecha)}</span>
-                          {m.kilometraje !== undefined && <span>{kmTexto(m.kilometraje)}</span>}
-                          {m.taller && <span>{m.taller}</span>}
-                          <span>{m.dueno.nombre}</span>
-                        </ItemMeta>
-                        {proxParts.length > 0 && <div className="item-next">Próximo: {proxParts.join(' · ')}</div>}
-                        {m.notas && <div className="item-desc">{m.notas}</div>}
-                      </div>
-                      {m.fotoUrl && (
-                        <button
-                          type="button"
-                          className="thumb-btn"
-                          onClick={() => setFotoAbierta(m.fotoUrl)}
-                          aria-label="Ver foto de boleta u orden de trabajo"
-                        >
-                          <img className="thumb" src={m.fotoUrl} alt="" loading="lazy" />
-                        </button>
-                      )}
-                    </div>
-                  </ItemCard>
-                )
-              })}
-            </div>
-          ) : (
-            <TableWrap>
-              <table>
-                <thead>
-                  <tr>
-                    <th>Fecha</th>
-                    <th>Patente</th>
-                    <th>Tipo</th>
-                    <th>Descripción</th>
-                    <th className="num">Km</th>
-                    <th>Taller</th>
-                    <th>Próximo</th>
-                    <th className="num">Costo</th>
-                    <th>Foto</th>
-                    <th></th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {mantenciones.map((m) => {
-                    const info = tipoMantInfo(m.tipo)
-                    const proxParts = [
-                      m.proximoKm !== undefined ? kmTexto(m.proximoKm) : null,
-                      m.proximaFecha ? fecha(m.proximaFecha) : null,
-                    ].filter(Boolean)
-                    return (
-                      <tr key={m._id}>
-                        <td>{fecha(m.fecha)}</td>
-                        <td>
-                          <Patente p={m.vehiculo.patente} />
-                        </td>
-                        <td>
-                          <span className={'badge ' + info.badge}>{info.label}</span>
-                        </td>
-                        <td className="wrap-text">
-                          <div className="strong">{m.descripcion}</div>
-                          {m.notas && (
-                            <div className="muted" style={{ fontSize: 12 }}>
-                              {m.notas}
+                        <span className="lrow-right">
+                          {faltaKm && <span className="badge badge-amber">Falta km</span>}
+                          {m.costo !== undefined && m.costo > 0 && <span className="lrow-amount">{clp(m.costo)}</span>}
+                        </span>
+                        <Chevron small />
+                      </button>
+                      {abiertaFila && (
+                        <div className="lrow-detail">
+                          <div className="item-body">
+                            <div className="item-body-text">
+                              <div className="lrow-desc">{m.descripcion}</div>
+                              <div className="lrow-meta">
+                                {m.taller && <span>{m.taller}</span>}
+                                <span>{m.dueno.nombre}</span>
+                              </div>
+                              {m.notas && <div className="item-desc">{m.notas}</div>}
                             </div>
-                          )}
-                        </td>
-                        <td className="num">{m.kilometraje !== undefined ? kmTexto(m.kilometraje) : '—'}</td>
-                        <td className="muted">{m.taller || '—'}</td>
-                        <td className="muted">{proxParts.length > 0 ? proxParts.join(' · ') : '—'}</td>
-                        <td className="num strong">{m.costo !== undefined && m.costo > 0 ? clp(m.costo) : '—'}</td>
-                        <td>
-                          {m.fotoUrl ? (
+                            {m.fotoUrl && (
+                              <button
+                                type="button"
+                                className="thumb-btn"
+                                onClick={() => setFotoAbierta(m.fotoUrl)}
+                                aria-label="Ver foto de boleta u orden de trabajo"
+                              >
+                                <img className="thumb" src={m.fotoUrl} alt="" loading="lazy" />
+                              </button>
+                            )}
+                          </div>
+                          <div className="lrow-actions">
                             <button
                               type="button"
-                              className="thumb-btn"
-                              onClick={() => setFotoAbierta(m.fotoUrl)}
-                              aria-label="Ver foto de boleta u orden de trabajo"
+                              className={'btn btn-sm' + (faltaKm ? ' btn-primary' : '')}
+                              onClick={() => abrirEditarMant(m)}
                             >
-                              <img className="thumb" src={m.fotoUrl} alt="" loading="lazy" />
-                            </button>
-                          ) : (
-                            <span className="muted">—</span>
-                          )}
-                        </td>
-                        <td>
-                          <div className="actions-cell">
-                            <button type="button" className="btn btn-sm" onClick={() => abrirEditarMant(m)}>
-                              Editar
+                              {faltaKm ? 'Agregar kilometraje' : 'Editar'}
                             </button>
                             <button type="button" className="btn btn-sm btn-danger" onClick={() => onEliminarMant(m)}>
                               Eliminar
                             </button>
                           </div>
-                        </td>
-                      </tr>
-                    )
-                  })}
-                </tbody>
-              </table>
-            </TableWrap>
-          )}
-        </Card>
-      )}
-
-      <Fab
-        onClick={subtab === 'alarmas' ? abrirNuevoVenc : abrirNuevaMant}
-        label={subtab === 'alarmas' ? 'Agregar vencimiento' : 'Registrar mantención'}
-      />
+                        </div>
+                      )}
+                    </li>
+                  )
+                })}
+              </ul>
+            )}
+          </div>
+        )}
+      </section>
 
       {/* BottomSheet: Crear / editar vencimiento */}
       <BottomSheet
@@ -1200,5 +1097,13 @@ export function Mecanica({ subtabInicial, subtabKey }: Props) {
 
       <FotoModal url={fotoAbierta} onClose={() => setFotoAbierta(null)} />
     </>
+  )
+}
+
+function Chevron({ small }: { small?: boolean }) {
+  return (
+    <svg className={'acc-chev' + (small ? ' sm' : '')} viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M6 9l6 6 6-6" />
+    </svg>
   )
 }
