@@ -3,6 +3,8 @@ import { httpAction } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 
+import { readReceipt, type ReceiptFields } from "./googleVision";
+
 const http = httpRouter();
 const ok = () => new Response("OK");
 const maxPhoto = 6 * 1024 * 1024;
@@ -71,12 +73,14 @@ http.route({ path: "/telegram", method: "POST", handler: httpAction(async (ctx, 
   const text = String(message.caption ?? message.text ?? "").slice(0, 4096);
   const photos = Array.isArray(message.photo) ? message.photo.map(record) : [];
   let photo: Id<"_storage"> | undefined;
+  let receipt: ReceiptFields | undefined;
   if (authorized && photos.length && !callback.id) {
     const size = photos.filter(p => typeof p.file_id === "string" && !(Number(p.file_size) > maxPhoto))
       .sort((a,b) => Number(b.width) * Number(b.height) - Number(a.width) * Number(a.height))[0];
     const blob = size ? await downloadPhoto(token, String(size.file_id)) : null;
     if (!blob) { await send("La foto es muy grande. Envía una versión más pequeña."); return ok(); }
     photo = await ctx.storage.store(blob);
+    receipt = await readReceipt(blob);
   }
   if (authorized && !text && !photo && !callback.id) {
     await send("Envía el gasto como texto o foto. Para dictarlo, usa el micrófono del teclado del celular.");
@@ -85,7 +89,7 @@ http.route({ path: "/telegram", method: "POST", handler: httpAction(async (ctx, 
   const date = new Date(typeof message.date === "number" ? message.date * 1000 : Date.now());
   const day = new Intl.DateTimeFormat("sv-SE", { timeZone: "America/Santiago" }).format(date);
   const result = await ctx.runMutation(internal.telegramState.consume, {
-    ...meta, text, day, ...(photo ? {photo} : {}),
+    ...meta, text, day, ...(photo ? {photo} : {}), ...(receipt ? {receipt} : {}),
     ...(typeof message.message_id === "number" ? {messageId:message.message_id} : {}),
     ...(typeof callback.data === "string" ? {callback:callback.data} : {}),
   });

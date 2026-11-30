@@ -38,6 +38,8 @@ export default defineSchema({
     revision: v.number(),
     day: v.string(),
     amount: v.optional(v.number()),
+    amountFromReceipt: v.optional(v.boolean()),
+    dateSource: v.optional(v.union(v.literal("default"), v.literal("receipt"), v.literal("text"))),
     category: v.optional(categoriaGasto),
     vehicle: v.optional(v.id("vehiculos")),
     photo: v.optional(v.id("_storage")),

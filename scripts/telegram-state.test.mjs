@@ -81,3 +81,44 @@ test("photo first, text later, conflicting expense, stale buttons and retry crea
   assert.equal(expense.fotoId, "receipt");
   assert.equal(expense.telegramUser, "42");
 });
+
+test("receipt suggestions are labeled and can be replaced by later explicit values", async () => {
+  const f = fixture();
+  await f.inviteDriver();
+  await f.db.insert("vehiculos", { patente: "VLWJ29", activo: true });
+  const photo = await f.send(2, { photo: "receipt", receipt: { amount: 12500, day: "2026-11-12" } });
+  assert.match(photo.text, /Lectura de la boleta \(monto y fecha\)/);
+  const corrected = await f.send(3, { text: "VLWJ29 bencina 13500 el 14/11/2026" });
+  assert.doesNotMatch(corrected.text, /Lectura de la boleta|datos distintos/);
+  await f.send(4, { callback: "s:3" });
+  const [expense] = f.table("gastos").values();
+  assert.equal(expense.monto, 13500);
+  assert.equal(expense.fecha, "2026-11-14");
+  assert.equal(expense.fotoId, "receipt");
+});
+
+test("a receipt never replaces explicit amount/date in the caption or previous message", async () => {
+  for (const caption of [true, false]) {
+    const f = fixture();
+    await f.inviteDriver();
+    const manual = "VLWJ29 bencina 13500 el 14/11/2026";
+    await f.db.insert("vehiculos", { patente: "VLWJ29", activo: true });
+    if (!caption) await f.send(2, { text: manual });
+    await f.send(3, { photo: "receipt", receipt: { amount: 12000, day: "2026-11-16" }, text: caption ? manual : "" });
+    await f.send(4, { callback: "s:3" });
+    const [expense] = f.table("gastos").values();
+    assert.equal(expense.monto, 13500);
+    assert.equal(expense.fecha, "2026-11-14");
+  }
+});
+
+test("malformed or missing receipt fields allow manual entry without losing the photo", async () => {
+  const f = fixture();
+  await f.inviteDriver();
+  const photo = await f.send(2, { photo: "receipt", receipt: { amount: -1, day: "2026-02-31" } });
+  assert.match(photo.text, /Escribe el monto en pesos/);
+  const [draft] = f.table("telegramDrafts").values();
+  assert.equal(draft.amount, undefined);
+  assert.equal(draft.day, "2026-11-29");
+  assert.equal(draft.photo, "receipt");
+});

@@ -73,6 +73,19 @@ def setup(target, url):
     print("Webhook registrado. Verifica ahora la recepción con un chat de prueba.")
 
 
+def setup_vision(target):
+    if not sys.stdin.isatty():
+        raise ValueError("Usa una terminal privada para ingresar la clave de Cloud Vision.")
+    print("Activar el OCR permite enviar fotos de boletas a Google Cloud Vision. El uso puede generar cargos.")
+    if input("Confirma escribiendo el nombre del deployment: ").strip() != target:
+        raise ValueError("Cancelado antes de cambiar la configuración.")
+    key = getpass.getpass("Clave API de Google Cloud Vision (oculta): ").strip()
+    if not key or any(char.isspace() for char in key):
+        raise ValueError("La clave no puede estar vacía ni contener espacios.")
+    convex(target, "env", "set", "GOOGLE_VISION_API_KEY", secret_input=key)
+    print("Clave guardada. Verifica la lectura enviando una boleta de prueba.")
+
+
 def invite(target, url, name):
     if not name or not name.strip():
         raise ValueError("Indica el nombre del chofer.")
@@ -92,7 +105,7 @@ def invite(target, url, name):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    for action in ("setup", "invite", "status"):
+    for action in ("setup", "invite", "status", "vision-setup"):
         command = commands.add_parser(action)
         command.add_argument("--deployment", required=True, type=require_target)
         if action == "invite":
@@ -103,6 +116,8 @@ def main():
     print(f"Destino Convex: {target}", flush=True)
     if args.command == "setup":
         setup(target, url)
+    elif args.command == "vision-setup":
+        setup_vision(target)
     elif args.command == "invite":
         invite(target, url, args.name)
     else:

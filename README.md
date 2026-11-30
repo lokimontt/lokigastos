@@ -56,3 +56,17 @@ La integración requiere un bot por ambiente, una cuenta de operador con acceso 
 3. Comparte el enlace de invitación únicamente con esa persona. La primera cuenta que lo abra y pulse **Iniciar** podrá vincularse. Si vence, genera uno nuevo. El operador crea las invitaciones desde el CLI autenticado.
 4. En desarrollo, prueba un gasto con una patente existente y una foto de boleta. Confirma en el chat y revisa que aparezca una sola vez en **Gastos**, con el monto y el respaldo correctos. Prueba también cancelar otro gasto, reutilizar la invitación desde otra cuenta y volver a pulsar un botón de confirmación antiguo. Ninguna de estas pruebas debería crear un segundo gasto.
 5. Una vez validado en desarrollo, despliega las funciones en el destino de producción autorizado. Repite `setup` con el bot de producción y crea invitaciones nuevas en ese destino. Cada bot entrega sus mensajes a un solo webhook. Evita compartir un bot entre desarrollo y producción.
+
+### Lectura opcional de boletas con Google Cloud Vision
+
+Al activar el reconocimiento de texto (OCR), el backend puede enviar las fotos de boletas a Google Cloud Vision para sugerir datos al chofer. El registro manual sigue disponible si falta la clave, la lectura falla o la boleta es ilegible. El chofer debe revisar el borrador antes de guardar.
+
+1. En Google Cloud Console, selecciona un proyecto para esta integración, vincula su cuenta de facturación y habilita la **Cloud Vision API**. Revisa los precios y, en **APIs y servicios → Cloud Vision API → Cuotas**, ajusta las cuotas editables a tu volumen esperado. El procesamiento puede generar cargos por imagen. [Configuración de Vision](https://cloud.google.com/vision/docs/setup) · [Precios](https://cloud.google.com/vision/pricing).
+2. En **APIs y servicios → Credenciales**, crea una clave de API. En las restricciones de API de esa clave, selecciona **Restringir clave → Cloud Vision API** y guarda los cambios. Usa una clave separada por ambiente.
+3. Ejecuta el siguiente comando desde una terminal privada y pega la clave cuando se solicite. El comando escribe `GOOGLE_VISION_API_KEY` en Convex mediante la entrada estándar del CLI. Para probarlo, envía una boleta de prueba desde la cuenta vinculada y revisa el monto antes de confirmar.
+
+   ```bash
+   python3 scripts/telegram.py vision-setup --deployment NOMBRE-DEL-DEPLOYMENT
+   ```
+
+4. Para volver a la carga manual, elimina `GOOGLE_VISION_API_KEY` en las variables de entorno del deployment correspondiente.

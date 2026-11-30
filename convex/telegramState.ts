@@ -20,6 +20,7 @@ const input = {
   user: v.string(), update: v.number(), text: v.string(), day: v.string(),
   photo: v.optional(v.id("_storage")), callback: v.optional(v.string()),
   messageId: v.optional(v.number()),
+  receipt: v.optional(v.object({amount: v.optional(v.number()), day: v.optional(v.string())})),
 };
 const inputValidator = v.object(input);
 type Input = Infer<typeof inputValidator>;
@@ -99,7 +100,9 @@ function review(draft: Draft, vehicles: Vehicle[], candidates?: string[]): Reply
     buttons = [[{label: "Guardar gasto", data: `s:${revision}`}]];
     prompt = "Revisa el gasto antes de guardarlo.";
   }
-  return { text: line + "\n" + prompt, buttons: [...buttons, cancel] };
+  const suggestions = [draft.amountFromReceipt && "monto", draft.dateSource === "receipt" && "fecha"].filter(Boolean);
+  const hint = suggestions.length ? "\nLectura de la boleta (" + suggestions.join(" y ") + "). Puedes escribir una corrección antes de guardar." : "";
+  return { text: line + hint + "\n" + prompt, buttons: [...buttons, cancel] };
 }
 
 async function process(ctx: MutationCtx, args: Input, driver: Driver): Promise<Reply> {
@@ -111,8 +114,9 @@ async function process(ctx: MutationCtx, args: Input, driver: Driver): Promise<R
   if (args.callback && !current) return { text: "Ese gasto ya se cerró. " + welcome };
   const draft: Draft = current ? {
     user: current.user, day: current.day, category: current.category, amount: current.amount,
+    amountFromReceipt: current.amountFromReceipt, dateSource: current.dateSource,
     vehicle: current.vehicle, notes: current.notes, photo: current.photo, revision: args.update,
-  } : { user: args.user, day: args.day, notes: "", revision: args.update };
+  } : { user: args.user, day: args.day, dateSource: "default", notes: "", revision: args.update };
   let candidates: string[] | undefined;
   let feedback = "";
   if (args.callback && current) {
@@ -140,7 +144,7 @@ async function process(ctx: MutationCtx, args: Input, driver: Driver): Promise<R
     const parsed = parseExpense(args.text, vehicles, args.day);
     // Conflicting details often mean the driver has started describing another expense.
     // Keep the first intact, including its receipt, until the driver closes it.
-    if (current && ((current.amount !== undefined && parsed.amount !== undefined && parsed.amount !== current.amount)
+    if (current && ((current.amount !== undefined && !current.amountFromReceipt && parsed.amount !== undefined && parsed.amount !== current.amount)
       || (current.category && parsed.category && current.category !== parsed.category)
       || (current.vehicle && parsed.vehicleId && current.vehicle !== parsed.vehicleId)
       || (current.photo && args.photo && args.photo !== current.photo))) {
@@ -149,15 +153,34 @@ async function process(ctx: MutationCtx, args: Input, driver: Driver): Promise<R
     }
     if (parsed.problem) feedback = parsed.problem;
     else {
-      if (parsed.amount !== undefined && Number.isSafeInteger(parsed.amount) && parsed.amount > 0) draft.amount = parsed.amount;
+      if (parsed.amount !== undefined && Number.isSafeInteger(parsed.amount) && parsed.amount > 0) {
+        draft.amount = parsed.amount;
+        draft.amountFromReceipt = false;
+      }
       if (parsed.category) draft.category = parsed.category;
       if (parsed.vehicleId) draft.vehicle = vehicles.find(v => v._id === parsed.vehicleId)?._id;
-      if (parsed.date && validDay(parsed.date)) draft.day = parsed.date;
+      if (parsed.date && validDay(parsed.date)) {
+        draft.day = parsed.date;
+        draft.dateSource = "text";
+      }
       candidates = parsed.vehicleCandidates;
       if (candidates.length > 1) draft.vehicle = undefined;
     }
     if (args.text.trim() && !feedback) draft.notes = [draft.notes, args.text.trim()].filter(Boolean).join("\n").slice(-3500);
-    if (args.photo) draft.photo = args.photo;
+    if (args.photo) {
+      draft.photo = args.photo;
+      const amount = args.receipt?.amount;
+      if (draft.amount === undefined && amount !== undefined && amount > 0 && Number.isSafeInteger(amount)) {
+        draft.amount = amount;
+        draft.amountFromReceipt = true;
+      }
+      const day = args.receipt?.day;
+      if (draft.dateSource === "default" && day && validDay(day)) {
+        draft.day = day;
+        draft.dateSource = "receipt";
+      }
+      if (draft.amount === undefined) feedback = [feedback, "Boleta adjunta. Escribe el monto en pesos."].filter(Boolean).join("\n");
+    }
   }
   if (current) await ctx.db.replace("telegramDrafts", current._id, draft);
   else await ctx.db.insert("telegramDrafts", draft);
