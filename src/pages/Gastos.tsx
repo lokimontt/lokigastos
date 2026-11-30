@@ -256,6 +256,7 @@ export function Gastos({ preset }: Props) {
                       <span>{g.dueno.nombre}</span>
                       {g.arriendoId && <span className="badge badge-teal">Entrega</span>}
                     </ItemMeta>
+                    {g.senderNombre && <div className="item-desc">Registrado por {g.senderNombre} · Telegram</div>}
                     {g.descripcion && <div className="item-desc">{g.descripcion}</div>}
                   </div>
                   {g.fotoUrl && (
@@ -296,7 +297,7 @@ export function Gastos({ preset }: Props) {
                       <CatBadge c={g.categoria} />
                     </td>
                     <td className="num strong">{clp(g.monto)}</td>
-                    <td className="wrap-text muted">{g.descripcion || '—'}</td>
+                    <td className="wrap-text muted">{g.descripcion || '—'}{g.senderNombre && <div>Registrado por {g.senderNombre} · Telegram</div>}</td>
                     <td>{g.arriendoId ? <span className="badge badge-teal">Sí</span> : <span className="muted">—</span>}</td>
                     <td>
                       {g.fotoUrl ? (

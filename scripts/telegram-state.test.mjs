@@ -1,0 +1,124 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { build } from "esbuild";
+
+const bundle = await build({ entryPoints: ["convex/telegramState.ts"], bundle: true, platform: "node", format: "esm", write: false });
+const { invite, inspect, consume } = await import("data:text/javascript;base64," + Buffer.from(bundle.outputFiles[0].contents).toString("base64"));
+
+// In-memory implementation of the keyed reads and writes used by the transaction handlers.
+function fixture() {
+  const tables = new Map(), deletedPhotos = [];
+  const table = name => {
+    if (!tables.has(name)) tables.set(name, new Map());
+    return tables.get(name);
+  };
+  let sequence = 0;
+  const db = {
+    async insert(name, row) {
+      const id = String(++sequence);
+      table(name).set(id, { ...row, _id: id });
+      return id;
+    },
+    async replace(name, id, row) { table(name).set(id, { ...row, _id: id }); },
+    async delete(name, id) { table(name).delete(id); },
+    query(name) {
+      return { withIndex(_, range) {
+        const [key, value] = range({ eq: (key, value) => [key, value] });
+        const matches = [...table(name).values()].filter(row => row[key] === value);
+        return { unique: async () => { assert(matches.length <= 1); return matches[0] ?? null; }, take: async n => matches.slice(0, n) };
+      } };
+    },
+  };
+  const ctx = { db, storage: { delete: async photo => { deletedPhotos.push(photo); } } };
+  const day = "2026-11-29";
+  async function send(update, data = {}) {
+    return consume._handler(ctx, { user: "42", day, text: "", update, ...data });
+  }
+  async function inviteDriver() {
+    const code = "a".repeat(40);
+    await invite._handler(ctx, { name: "Viviana", code });
+    await send(1, { text: "/start " + code });
+    return code;
+  }
+  return { ctx, db, table, deletedPhotos, send, inviteDriver };
+}
+
+test("link only once, hide data from outsiders and reject bad dates", async () => {
+  const f = fixture();
+  const code = await f.inviteDriver();
+  const outsider = await f.send(2, { user: "7", text: "/start " + code });
+  assert.match(outsider.text, /vencida o utilizada/);
+  const permissions = await inspect._handler(f.ctx, { user: "7", update: 1 });
+  assert.deepEqual(permissions, { authorized: false, reply: null });
+  await f.send(3, { user: "7", photo: "unauthorized-photo" });
+  assert.deepEqual(f.deletedPhotos, ["unauthorized-photo"]);
+  await assert.rejects(() => f.send(4, { day: "2026-02-31" }), /Fecha inválida/);
+});
+
+test("photo first, text later, conflicting expense, stale buttons and retry create exactly one expense", async () => {
+  const f = fixture();
+  await f.inviteDriver();
+  const vehicle = await f.db.insert("vehiculos", { patente: "VLWJ29", activo: true });
+  await f.send(2, { photo: "receipt" });
+  await f.send(3, { text: "Bencina 15000 VLWJ29" });
+  const findButton = (reply, key) => reply.buttons.flat().find(button => button.data.startsWith(key + ":")).data;
+  const conflict = await f.send(4, { text: "Estacionamiento 2500", photo: "other" });
+  assert.match(conflict.text, /datos distintos/);
+  assert.deepEqual(f.deletedPhotos, ["other"]);
+  const stale = await f.send(5, { callback: "x:2" });
+  assert.match(stale.text, /anterior/);
+  const command = { callback: findButton(stale, "s") };
+  const saved = await f.send(6, command);
+  assert.match(saved.text, /guardado/);
+  assert.deepEqual(saved, await f.send(6, command));
+  const freshClick = await f.send(7, command);
+  assert.match(freshClick.text, /ya se cerró/);
+  const [expense] = f.table("gastos").values();
+  assert.equal(f.table("gastos").size, 1);
+  assert.equal(expense.vehiculoId, vehicle);
+  assert.equal(expense.monto, 15000);
+  assert.equal(expense.senderNombre, "Viviana");
+  assert.equal(expense.fotoId, "receipt");
+  assert.equal(expense.telegramUser, "42");
+});
+
+test("receipt suggestions are labeled and can be replaced by later explicit values", async () => {
+  const f = fixture();
+  await f.inviteDriver();
+  await f.db.insert("vehiculos", { patente: "VLWJ29", activo: true });
+  const photo = await f.send(2, { photo: "receipt", receipt: { amount: 12500, day: "2026-11-12" } });
+  assert.match(photo.text, /Lectura de la boleta \(monto y fecha\)/);
+  const corrected = await f.send(3, { text: "VLWJ29 bencina 13500 el 14/11/2026" });
+  assert.doesNotMatch(corrected.text, /Lectura de la boleta|datos distintos/);
+  await f.send(4, { callback: "s:3" });
+  const [expense] = f.table("gastos").values();
+  assert.equal(expense.monto, 13500);
+  assert.equal(expense.fecha, "2026-11-14");
+  assert.equal(expense.fotoId, "receipt");
+});
+
+test("a receipt never replaces explicit amount/date in the caption or previous message", async () => {
+  for (const caption of [true, false]) {
+    const f = fixture();
+    await f.inviteDriver();
+    const manual = "VLWJ29 bencina 13500 el 14/11/2026";
+    await f.db.insert("vehiculos", { patente: "VLWJ29", activo: true });
+    if (!caption) await f.send(2, { text: manual });
+    await f.send(3, { photo: "receipt", receipt: { amount: 12000, day: "2026-11-16" }, text: caption ? manual : "" });
+    await f.send(4, { callback: "s:3" });
+    const [expense] = f.table("gastos").values();
+    assert.equal(expense.monto, 13500);
+    assert.equal(expense.fecha, "2026-11-14");
+  }
+});
+
+test("malformed or missing receipt fields allow manual entry without losing the photo", async () => {
+  const f = fixture();
+  await f.inviteDriver();
+  const photo = await f.send(2, { photo: "receipt", receipt: { amount: -1, day: "2026-02-31" } });
+  assert.match(photo.text, /Escribe el monto en pesos/);
+  const [draft] = f.table("telegramDrafts").values();
+  assert.equal(draft.amount, undefined);
+  assert.equal(draft.day, "2026-11-29");
+  assert.equal(draft.photo, "receipt");
+});

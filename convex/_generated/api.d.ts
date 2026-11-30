@@ -13,9 +13,14 @@ import type * as auth from "../auth.js";
 import type * as config from "../config.js";
 import type * as duenos from "../duenos.js";
 import type * as gastos from "../gastos.js";
+import type * as googleVision from "../googleVision.js";
+import type * as http from "../http.js";
 import type * as lib from "../lib.js";
+import type * as receiptOcr from "../receiptOcr.js";
 import type * as reportes from "../reportes.js";
 import type * as seed from "../seed.js";
+import type * as telegramParse from "../telegramParse.js";
+import type * as telegramState from "../telegramState.js";
 import type * as vehiculos from "../vehiculos.js";
 
 import type {
@@ -30,9 +35,14 @@ declare const fullApi: ApiFromModules<{
   config: typeof config;
   duenos: typeof duenos;
   gastos: typeof gastos;
+  googleVision: typeof googleVision;
+  http: typeof http;
   lib: typeof lib;
+  receiptOcr: typeof receiptOcr;
   reportes: typeof reportes;
   seed: typeof seed;
+  telegramParse: typeof telegramParse;
+  telegramState: typeof telegramState;
   vehiculos: typeof vehiculos;
 }>;
 
