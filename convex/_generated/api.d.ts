@@ -10,6 +10,7 @@
 
 import type * as arriendos from "../arriendos.js";
 import type * as auth from "../auth.js";
+import type * as cobros from "../cobros.js";
 import type * as config from "../config.js";
 import type * as crons from "../crons.js";
 import type * as duenos from "../duenos.js";
@@ -37,6 +38,7 @@ import type {
 declare const fullApi: ApiFromModules<{
   arriendos: typeof arriendos;
   auth: typeof auth;
+  cobros: typeof cobros;
   config: typeof config;
   crons: typeof crons;
   duenos: typeof duenos;

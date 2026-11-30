@@ -177,6 +177,24 @@ export default defineSchema({
     .index("by_completado_and_fechaVencimiento", ["completado", "fechaVencimiento"])
     .index("by_vehiculo_and_completado", ["vehiculoId", "completado"]),
 
+  // Pagos de clientes que entraron a la empresa (tarjeta o con factura) por un auto
+  // de un dueño: hay que transferirle el neto (bruto − IVA − Transbank si es tarjeta).
+  // iva/transbank/neto se guardan al crear, así un cambio de tasa no altera la historia.
+  cobros: defineTable({
+    vehiculoId: v.id("vehiculos"),
+    fecha: v.string(), // YYYY-MM-DD
+    mes: v.string(), // YYYY-MM
+    medio: v.union(v.literal("tarjeta"), v.literal("factura")),
+    monto: v.number(), // bruto cobrado, CLP entero
+    iva: v.number(),
+    transbank: v.number(),
+    neto: v.number(), // a transferir al dueño
+    descripcion: v.optional(v.string()),
+    transferido: v.boolean(),
+  })
+    .index("by_vehiculo", ["vehiculoId"])
+    .index("by_mes", ["mes"]),
+
   // Tarifas configurables (una sola fila "default")
   config: defineTable({
     key: v.string(),
