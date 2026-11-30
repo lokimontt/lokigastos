@@ -127,6 +127,20 @@ export const remove = mutation({
     if (gasto) {
       throw new Error("No se puede eliminar: el vehículo tiene gastos");
     }
+    const mantencion = await ctx.db
+      .query("mantenciones")
+      .withIndex("by_vehiculo", (q) => q.eq("vehiculoId", id))
+      .first();
+    if (mantencion) {
+      throw new Error("No se puede eliminar: el vehículo tiene historial mecánico");
+    }
+    const vencimiento = await ctx.db
+      .query("vencimientos")
+      .withIndex("by_vehiculo", (q) => q.eq("vehiculoId", id))
+      .first();
+    if (vencimiento) {
+      throw new Error("No se puede eliminar: el vehículo tiene vencimientos registrados");
+    }
     await ctx.db.delete("vehiculos", id);
     return null;
   },

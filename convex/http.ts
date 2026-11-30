@@ -8,10 +8,52 @@ import { readReceipt, type ReceiptFields } from "./googleVision";
 const http = httpRouter();
 const ok = () => new Response("OK");
 const maxPhoto = 6 * 1024 * 1024;
+const minPhotoDim = 800;
 
 function record(value: unknown): Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
     ? value as Record<string, unknown> : {};
+}
+
+function photoArea(photo: Record<string, unknown>): number {
+  return (Number(photo.width) || 0) * (Number(photo.height) || 0);
+}
+
+/**
+ * Selects the optimal Telegram PhotoSize candidate:
+ * - Ignores entries without a string `file_id` or larger than `maxBytes`.
+ * - Among legible candidates (max(width, height) >= 800), picks the smallest
+ *   by pixel area (tie-breaking by smallest `file_size`) to save storage while
+ *   keeping receipts readable for OCR.
+ * - Otherwise falls back to the largest valid candidate.
+ */
+export function pickOptimalPhoto(
+  photos: Record<string, unknown>[],
+  maxBytes = maxPhoto,
+): Record<string, unknown> | undefined {
+  const valid = photos.filter(
+    (p) => typeof p.file_id === "string" && !(Number(p.file_size) > maxBytes),
+  );
+  if (!valid.length) return undefined;
+
+  const legible = valid.filter(
+    (p) => Math.max(Number(p.width) || 0, Number(p.height) || 0) >= minPhotoDim,
+  );
+  if (legible.length) {
+    return legible.sort((a, b) => {
+      const areaDiff = photoArea(a) - photoArea(b);
+      if (areaDiff !== 0) return areaDiff;
+      const sa = Number(a.file_size) || Infinity;
+      const sb = Number(b.file_size) || Infinity;
+      return sa === sb ? 0 : sa - sb;
+    })[0];
+  }
+
+  return valid.sort((a, b) => {
+    const areaDiff = photoArea(b) - photoArea(a);
+    if (areaDiff !== 0) return areaDiff;
+    return (Number(b.file_size) || 0) - (Number(a.file_size) || 0);
+  })[0];
 }
 
 async function telegram(token: string, method: string, body: object) {
@@ -75,8 +117,7 @@ http.route({ path: "/telegram", method: "POST", handler: httpAction(async (ctx, 
   let photo: Id<"_storage"> | undefined;
   let receipt: ReceiptFields | undefined;
   if (authorized && photos.length && !callback.id) {
-    const size = photos.filter(p => typeof p.file_id === "string" && !(Number(p.file_size) > maxPhoto))
-      .sort((a,b) => Number(b.width) * Number(b.height) - Number(a.width) * Number(a.height))[0];
+    const size = pickOptimalPhoto(photos);
     const blob = size ? await downloadPhoto(token, String(size.file_id)) : null;
     if (!blob) { await send("La foto es muy grande. Envía una versión más pequeña."); return ok(); }
     photo = await ctx.storage.store(blob);

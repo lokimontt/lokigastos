@@ -8,6 +8,8 @@ export const CATEGORIAS: { value: Categoria; label: string; badge: string; color
   { value: 'bencina', label: 'Bencina', badge: 'badge-amber', color: '#BA7517', entrega: true },
   { value: 'uber', label: 'Uber', badge: 'badge-teal', color: '#1D9E75', entrega: true },
   { value: 'alimentacion', label: 'Alimentación', badge: 'badge-coral', color: '#D85A30', entrega: true },
+  { value: 'lavado', label: 'Lavado', badge: 'badge-teal', color: '#0EA5E9', entrega: true },
+  { value: 'comision', label: 'Comisión', badge: 'badge-green', color: '#16A34A', entrega: true },
   { value: 'aceite', label: 'Aceite', badge: 'badge-amber', color: '#854F0B', entrega: false },
   { value: 'cambio_aceite', label: 'Cambio de aceite', badge: 'badge-red', color: '#E24B4A', entrega: false },
   { value: 'mantencion', label: 'Mantención', badge: 'badge-red', color: '#A32D2D', entrega: false },

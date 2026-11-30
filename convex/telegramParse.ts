@@ -5,6 +5,8 @@ const categoryPatterns = {
   bencina: /\b(bencina|gasolina|combustible|diesel|petroleo)\b/,
   uber: /\b(uber|cabify|didi)\b/,
   alimentacion: /\b(alimentacion|almuerzo|comida|colacion|desayuno|once)\b/,
+  lavado: /\b(lavados?|lavar)\b/,
+  comision: /\b(comision(?:es)?|arriendos?|entregas?)\b/,
   cambio_aceite: /\bcambio (?:de )?aceite\b/,
   aceite: /\baceite\b/,
   mantencion: /\b(mantencion|mantenimiento|taller)\b/,
@@ -15,6 +17,7 @@ export type Categoria = keyof typeof categoryPatterns;
 type Vehicle<ID extends string> = { _id: ID; patente: string; modelo?: string; marca?: string };
 type Result<ID extends string> = {
   amount?: number;
+  days?: number;
   category?: Categoria;
   vehicleId?: ID;
   vehicleCandidates: ID[];
@@ -29,6 +32,15 @@ function normalize(value: string): string {
 function words(value: string): string {
   return " " + normalize(value).replace(/[^a-z0-9]+/g, " ").trim() + " ";
 }
+
+const vehicleAliases = [
+  { name: "mg papi", plate: "RTTD15" },
+  { name: "mg azul", plate: "TTGV44" },
+  { name: "mg zs azul", plate: "TTGV44" },
+  { name: "mg blanco caco", plate: "TCBC80" },
+  { name: "jolion gris", plate: "VRJD89" },
+  { name: "jolion blanco", plate: "VLWJ29" },
+];
 
 // Covers both older AA1234 and newer BBBB12 Chilean car plates.
 const platePattern = /\b(?:[a-z]{2}[ .-]?[a-z]{2}[ .-]?\d{2}|[a-z]{2}[-.]?\d{2}[ .-]?\d{2})\b/g;
@@ -59,15 +71,18 @@ export function parseExpense<ID extends string>(text: string, vehicles: readonly
   }
 
   const plates = rest.match(platePattern) ?? [];
+  const description = words(rest);
+  const distinct = new Set(plates.map(compact));
+  for (const alias of vehicleAliases) {
+    if (description.includes(words(alias.name))) distinct.add(compact(alias.plate));
+  }
   let matches: readonly Vehicle<ID>[] = [];
-  if (plates.length) {
-    const distinct = new Set(plates.map(compact));
+  if (distinct.size) {
     if (distinct.size > 1) return fail("Indica una sola patente para este gasto.");
     matches = vehicles.filter(v => distinct.has(compact(v.patente)));
     if (!matches.length) return fail("Esa patente no está entre los vehículos activos. Revisa la patente.");
     rest = rest.replace(platePattern, " ");
   } else {
-    const description = words(rest);
     matches = vehicles.filter(v => v.modelo && description.includes(words(v.modelo)));
     if (!matches.length) matches = vehicles.filter(v => v.marca && description.includes(words(v.marca)));
     // A numeric model name must not become the price.
@@ -79,10 +94,25 @@ export function parseExpense<ID extends string>(text: string, vehicles: readonly
   if (matches.length === 1) result.vehicleId = matches[0]!._id;
 
   const categories = (Object.keys(categoryPatterns) as Categoria[]).filter(c =>
-    categoryPatterns[c].test(rest) && !(c === "aceite" && categoryPatterns.cambio_aceite.test(rest))
+    categoryPatterns[c].test(rest)
+    && !(c === "aceite" && categoryPatterns.cambio_aceite.test(rest))
+    && !(c === "lavado" && categoryPatterns.comision.test(rest))
   );
   if (categories.length > 1) return fail("Veo varias categorías. Envíame un gasto a la vez para asignar bien los montos.");
   if (categories.length) result.category = categories[0];
+
+  const dayMatches = [...rest.matchAll(/\b(\d+)\s*dias?\b/g)];
+  if (dayMatches.length > 1) return fail("Indica una sola cantidad de días.");
+  if (dayMatches.length) {
+    const match = dayMatches[0]!;
+    if (/-\s*$/.test(rest.slice(0, match.index))) return fail("Indica entre 1 y 60 días.");
+    const days = Number(match[1]);
+    if (!Number.isSafeInteger(days) || days < 1 || days > 60) {
+      return fail("Indica entre 1 y 60 días.");
+    }
+    result.days = days;
+    rest = rest.slice(0, match.index) + " " + rest.slice(match.index! + match[0].length);
+  }
 
   const amounts = [...rest.matchAll(/(?:\$\s*)?\b(\d+(?:[.,]\d+)*)(?:\s*(lucas?|mil|pesos?|clp))?\b/g)];
   if (amounts.length > 1) return fail("Veo varios números. Envía el monto de un solo gasto en pesos.");

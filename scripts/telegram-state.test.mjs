@@ -122,3 +122,96 @@ test("malformed or missing receipt fields allow manual entry without losing the 
   assert.equal(draft.day, "2026-11-29");
   assert.equal(draft.photo, "receipt");
 });
+
+test("category buttons include Lavado and Comisión, and Lavado offers quick tariff button", async () => {
+  const f = fixture();
+  await f.inviteDriver();
+  const vehicle = await f.db.insert("vehiculos", { patente: "TTGV44", marca: "MG", modelo: "ZS", activo: true });
+  const pickCat = await f.send(2, { text: "mg azul" });
+  const catButtons = pickCat.buttons.flat();
+  assert.ok(catButtons.some(b => b.label === "Lavado" && b.data === "c:2:lavado"));
+  assert.ok(catButtons.some(b => b.label === "Comisión" && b.data === "c:2:comision"));
+  const afterLavado = await f.send(3, { callback: "c:2:lavado" });
+  assert.match(afterLavado.text, /tarifa estándar/);
+  const quickBtn = afterLavado.buttons.flat().find(b => b.data.startsWith("m:"));
+  assert.ok(quickBtn);
+  assert.equal(quickBtn.data, "m:3:10000");
+  const ready = await f.send(4, { callback: quickBtn.data });
+  assert.match(ready.text, /\$10\.000/);
+  const saved = await f.send(5, { callback: "s:4" });
+  assert.match(saved.text, /Gasto guardado/);
+  const [expense] = f.table("gastos").values();
+  assert.equal(f.table("gastos").size, 1);
+  assert.equal(expense.vehiculoId, vehicle);
+  assert.equal(expense.categoria, "lavado");
+  assert.equal(expense.monto, 10000);
+  assert.equal(f.table("telegramDrafts").size, 0);
+});
+
+test("comision with days can be saved as an arriendo with lavado", async () => {
+  const f = fixture();
+  await f.inviteDriver();
+  const vehicle = await f.db.insert("vehiculos", { patente: "TTGV44", marca: "MG", modelo: "ZS", activo: true });
+  const draftReply = await f.send(2, { text: "comision 3 dias mg azul" });
+  assert.match(draftReply.text, /3 días \(\$15\.000\) \+ lavado \(\$10\.000\) = \$25\.000/);
+  const buttons = draftReply.buttons.flat();
+  const arriendoBtn = buttons.find(b => b.data === "a:2");
+  const soloBtn = buttons.find(b => b.data === "s:2");
+  assert.ok(arriendoBtn);
+  assert.ok(soloBtn);
+  assert.match(arriendoBtn.label, /Guardar arriendo/);
+  assert.match(soloBtn.label, /Guardar solo comisión/);
+
+  const conflict = await f.send(3, { text: "comision 4 dias mg azul" });
+  assert.match(conflict.text, /datos distintos/);
+
+  const saved = await f.send(4, { callback: "a:2" });
+  assert.match(saved.text, /Arriendo guardado: TTGV44 · 3 días \(\$15\.000\) \+ lavado \(\$10\.000\) = \$25\.000\./);
+  assert.equal(f.table("telegramDrafts").size, 0);
+  assert.equal(f.table("gastos").size, 0);
+  assert.equal(f.table("arriendos").size, 1);
+  const [arriendo] = f.table("arriendos").values();
+  assert.equal(arriendo.vehiculoId, vehicle);
+  assert.equal(arriendo.inicio, "2026-11-29");
+  assert.equal(arriendo.termino, "2026-12-01");
+  assert.equal(arriendo.dias, 3);
+  assert.equal(arriendo.comisionDias, 15000);
+  assert.equal(arriendo.lavado, 10000);
+  assert.equal(arriendo.mes, "2026-11");
+  assert.equal(arriendo.pagado, false);
+  assert.equal(arriendo.senderNombre, "Viviana");
+  assert.equal(arriendo.telegramUser, "42");
+});
+
+test("tapping Comisión and a day button can save solo comisión as a gastos row", async () => {
+  const f = fixture();
+  await f.inviteDriver();
+  const vehicle = await f.db.insert("vehiculos", { patente: "VLWJ29", modelo: "Jolion", activo: true });
+  await f.send(2, { text: "jolion blanco" });
+  const pickDays = await f.send(3, { callback: "c:2:comision" });
+  assert.match(pickDays.text, /Elige los días de arriendo/);
+  const day3 = pickDays.buttons.flat().find(b => b.data === "d:3:3");
+  assert.ok(day3);
+  assert.equal(day3.label, "3 días");
+  const ready = await f.send(4, { callback: day3.data });
+  assert.match(ready.text, /3 días \(\$15\.000\) \+ lavado \(\$10\.000\) = \$25\.000/);
+  const saved = await f.send(5, { callback: "s:4" });
+  assert.match(saved.text, /Gasto guardado: VLWJ29 · Comisión · \$15\.000\./);
+  assert.equal(f.table("arriendos").size, 0);
+  assert.equal(f.table("gastos").size, 1);
+  const [expense] = f.table("gastos").values();
+  assert.equal(expense.vehiculoId, vehicle);
+  assert.equal(expense.categoria, "comision");
+  assert.equal(expense.monto, 15000);
+  assert.equal(f.table("telegramDrafts").size, 0);
+});
+
+test("saving an arriendo deletes any unused draft photo from storage", async () => {
+  const f = fixture();
+  await f.inviteDriver();
+  await f.db.insert("vehiculos", { patente: "VRJD89", modelo: "Jolion", activo: true });
+  await f.send(2, { photo: "unused-photo", text: "arriendo 2 dias jolion gris" });
+  const saved = await f.send(3, { callback: "a:2" });
+  assert.match(saved.text, /Arriendo guardado: VRJD89 · 2 días/);
+  assert.deepEqual(f.deletedPhotos, ["unused-photo"]);
+});

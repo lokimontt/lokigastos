@@ -11,17 +11,21 @@
 import type * as arriendos from "../arriendos.js";
 import type * as auth from "../auth.js";
 import type * as config from "../config.js";
+import type * as crons from "../crons.js";
 import type * as duenos from "../duenos.js";
+import type * as fotosRetention from "../fotosRetention.js";
 import type * as gastos from "../gastos.js";
 import type * as googleVision from "../googleVision.js";
 import type * as http from "../http.js";
 import type * as lib from "../lib.js";
+import type * as mantenciones from "../mantenciones.js";
 import type * as receiptOcr from "../receiptOcr.js";
 import type * as reportes from "../reportes.js";
 import type * as seed from "../seed.js";
 import type * as telegramParse from "../telegramParse.js";
 import type * as telegramState from "../telegramState.js";
 import type * as vehiculos from "../vehiculos.js";
+import type * as vencimientos from "../vencimientos.js";
 
 import type {
   ApiFromModules,
@@ -33,17 +37,21 @@ declare const fullApi: ApiFromModules<{
   arriendos: typeof arriendos;
   auth: typeof auth;
   config: typeof config;
+  crons: typeof crons;
   duenos: typeof duenos;
+  fotosRetention: typeof fotosRetention;
   gastos: typeof gastos;
   googleVision: typeof googleVision;
   http: typeof http;
   lib: typeof lib;
+  mantenciones: typeof mantenciones;
   receiptOcr: typeof receiptOcr;
   reportes: typeof reportes;
   seed: typeof seed;
   telegramParse: typeof telegramParse;
   telegramState: typeof telegramState;
   vehiculos: typeof vehiculos;
+  vencimientos: typeof vencimientos;
 }>;
 
 /**
