@@ -99,3 +99,23 @@ test("interpreta lavado, comisión y días sin confundir días con montos", () =
     assert.ok(parseExpense(bad, fleet, "2026-11-30").problem, bad);
   }
 });
+
+test("entiende trabajos de taller con kilometraje en lenguaje natural", () => {
+  const fleet = ["TTGV44", "RFPY44"].map(patente => ({ _id: patente, patente }));
+  const p = text => parseExpense(text, fleet, "2026-12-02");
+  const aceite = p("cambio de aceite TTGV44 45 lucas km 85.000 proximo 95000");
+  assert.equal(aceite.tallerTipo, "cambio_aceite");
+  assert.equal(aceite.category, "cambio_aceite");
+  assert.equal(aceite.amount, 45000);
+  assert.equal(aceite.kilometraje, 85000);
+  assert.equal(aceite.proximoKm, 95000);
+  const gomas = p("cambio de neumaticos RFPY44 180 lucas ayer");
+  assert.equal(gomas.tallerTipo, "neumaticos");
+  assert.equal(gomas.category, "mantencion");
+  assert.equal(gomas.date, "2026-12-01");
+  assert.equal(p("filtro de aceite 15000 TTGV44").tallerTipo, "filtros");
+  assert.equal(p("aceite 8000 TTGV44").tallerTipo, undefined);
+  assert.equal(p("revision tecnica 30000 TTGV44").tallerTipo, undefined);
+  assert.ok(p("cambio de aceite km 90000 proximo 80000").problem);
+  assert.ok(p("bencina y neumaticos 20000").problem);
+});

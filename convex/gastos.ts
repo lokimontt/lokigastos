@@ -88,6 +88,12 @@ async function assertFotoExiste(
 }
 
 async function borrarFotoSiExiste(ctx: MutationCtx, fotoId: Id<"_storage">) {
+  // Telegram guarda la misma boleta en Taller y en Gastos: no borrarla si el otro registro la usa.
+  const enUso = await ctx.db
+    .query("mantenciones")
+    .withIndex("by_fotoId", (q) => q.eq("fotoId", fotoId))
+    .first();
+  if (enUso) return;
   const meta = await ctx.db.system.get("_storage", fotoId);
   if (meta) await ctx.storage.delete(fotoId);
 }

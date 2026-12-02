@@ -16,11 +16,37 @@ const categoryPatterns = {
 };
 
 export type Categoria = keyof typeof categoryPatterns;
+
+// Trabajos de Taller: se guardan en Taller (historial mecánico) y además como gasto.
+// El orden importa: gana el primero que calce («mantención con cambio de aceite» = cambio de aceite).
+const tallerPatterns = {
+  cambio_aceite: /\bcambio (?:de )?aceite\b/,
+  neumaticos: /\b(neumaticos?|ruedas?|llantas?|gomas?|pinchazos?|alineacion|balanceo)\b/,
+  frenos: /\b(frenos?|pastillas?|discos?)\b/,
+  bateria: /\bbaterias?\b/,
+  filtros: /\bfiltros?\b/,
+  reparacion: /\b(reparacion(?:es)?|arreglos?|mecanico|desabolladura|pintura|choque|embrague|suspension|amortiguadores?)\b/,
+  revision_general: /\b(revision(?! tecnica)|scanner|diagnostico)\b/,
+  mantencion: /\b(mantencion(?:es)?|mantenimiento|taller|afinamiento)\b/,
+};
+export type TallerTipo = keyof typeof tallerPatterns;
+export const tallerLabels: Record<TallerTipo, string> = {
+  cambio_aceite: "Cambio de aceite", neumaticos: "Neumáticos", frenos: "Frenos", bateria: "Batería",
+  filtros: "Filtros", reparacion: "Reparación", revision_general: "Revisión general", mantencion: "Mantención",
+};
+export const tallerTipos = Object.keys(tallerPatterns) as TallerTipo[];
+/** Categoría del gasto que acompaña al registro de Taller. */
+export function tallerCategoria(tipo: TallerTipo): Categoria {
+  return tipo === "cambio_aceite" ? "cambio_aceite" : "mantencion";
+}
 type Vehicle<ID extends string> = { _id: ID; patente: string; modelo?: string; marca?: string };
 type Result<ID extends string> = {
   amount?: number;
   days?: number;
   category?: Categoria;
+  tallerTipo?: TallerTipo;
+  kilometraje?: number;
+  proximoKm?: number;
   vehicleId?: ID;
   vehicleCandidates: ID[];
   date?: string;
@@ -72,7 +98,31 @@ export function parseExpense<ID extends string>(text: string, vehicles: readonly
     rest = rest.replace(token, " ");
   }
 
-  const plates = rest.match(platePattern) ?? [];
+  // Kilometraje: «próximo 95000», «km 85.000», «85000 km». Se separa antes de la patente («prox 95» parece patente) y del monto.
+  const num = String.raw`(\d{1,3}(?:\.\d{3})+|\d+)`;
+  const readKm = (raw: string) => Number(raw.replace(/\./g, ""));
+  const kmPatterns: [RegExp, "proximoKm" | "kilometraje"][] = [
+    [new RegExp(String.raw`\b(?:proximo|prox|siguiente)\.?(?:\s+cambio)?(?:\s+(?:a\s+los|en|al|a))?\s*:?\s*(?:km\s*)?${num}\s*(?:kms?|kilometros)?\b`), "proximoKm"],
+    [new RegExp(String.raw`\b(?:km|kms|kilometraje|kilometros|odometro)\s*:?\s*(?:de\s+)?${num}\b`), "kilometraje"],
+    [new RegExp(String.raw`\b${num}\s*(?:kms?|kilometros)\b`), "kilometraje"],
+  ];
+  for (const [pattern, field] of kmPatterns) {
+    const match = pattern.exec(rest);
+    if (!match || result[field] !== undefined) continue;
+    const km = readKm(match[1]!);
+    if (!Number.isSafeInteger(km) || km <= 0 || km > 2000000) return fail("Revisa el kilometraje: escríbelo como «km 85000».");
+    result[field] = km;
+    rest = rest.slice(0, match.index) + " " + rest.slice(match.index + match[0].length);
+  }
+  if (result.kilometraje !== undefined && result.proximoKm !== undefined && result.proximoKm <= result.kilometraje) {
+    return fail("El próximo cambio debe ser mayor al kilometraje actual.");
+  }
+
+  // «azul 45» o «dias 15» calzan con el formato de patente: si tiene espacio y no es
+  // un vehículo conocido, es texto normal y no una patente.
+  const known = new Set(vehicles.map(v => compact(v.patente)));
+  const isPlate = (m: string) => known.has(compact(m)) || !/\s/.test(m);
+  const plates = (rest.match(platePattern) ?? []).filter(isPlate);
   const description = words(rest);
   const distinct = new Set(plates.map(compact));
   for (const alias of vehicleAliases) {
@@ -83,7 +133,7 @@ export function parseExpense<ID extends string>(text: string, vehicles: readonly
     if (distinct.size > 1) return fail("Indica una sola patente para este gasto.");
     matches = vehicles.filter(v => distinct.has(compact(v.patente)));
     if (!matches.length) return fail("Esa patente no está entre los vehículos activos. Revisa la patente.");
-    rest = rest.replace(platePattern, " ");
+    rest = rest.replace(platePattern, m => isPlate(m) ? " " : m);
   } else {
     matches = vehicles.filter(v => v.modelo && description.includes(words(v.modelo)));
     if (!matches.length) matches = vehicles.filter(v => v.marca && description.includes(words(v.marca)));
@@ -95,7 +145,9 @@ export function parseExpense<ID extends string>(text: string, vehicles: readonly
   result.vehicleCandidates = matches.map(v => v._id);
   if (matches.length === 1) result.vehicleId = matches[0]!._id;
 
+  const tallerTipo = tallerTipos.find(t => tallerPatterns[t].test(rest));
   const categories = (Object.keys(categoryPatterns) as Categoria[]).filter(c =>
+    !(tallerTipo && (c === "aceite" || c === "cambio_aceite" || c === "mantencion" || c === "otros" || c === "efectivo")) &&
     categoryPatterns[c].test(rest)
     && !(c === "aceite" && categoryPatterns.cambio_aceite.test(rest))
     && !(c === "lavado" && categoryPatterns.comision.test(rest))
@@ -105,7 +157,13 @@ export function parseExpense<ID extends string>(text: string, vehicles: readonly
     categories.splice(categories.indexOf("efectivo"), 1);
   }
   if (categories.length > 1) return fail("Veo varias categorías. Envíame un gasto a la vez para asignar bien los montos.");
+  if (categories.length && tallerTipo) return fail("Veo un trabajo de taller y otro gasto. Envíame uno a la vez.");
   if (categories.length) result.category = categories[0];
+  if (tallerTipo) {
+    result.tallerTipo = tallerTipo;
+    result.category = tallerCategoria(tallerTipo);
+  }
+
 
   const dayMatches = [...rest.matchAll(/\b(\d+)\s*dias?\b/g)];
   if (dayMatches.length > 1) return fail("Indica una sola cantidad de días.");

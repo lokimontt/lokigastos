@@ -3,7 +3,7 @@ import { internalMutation, internalQuery, type MutationCtx, type QueryCtx } from
 import type { Doc } from "./_generated/dataModel";
 import { getTarifas } from "./lib";
 import { telegramReply } from "./schema";
-import { parseExpense, type Categoria } from "./telegramParse";
+import { parseExpense, tallerCategoria, tallerLabels, tallerTipos, type Categoria, type TallerTipo } from "./telegramParse";
 
 type Reply = Infer<typeof telegramReply>;
 type Driver = Doc<"telegramDrivers">;
@@ -22,9 +22,13 @@ const categoryLabels: Record<Categoria, string> = {
 function shortDay(day: string) {
   return day.slice(8, 10) + "/" + day.slice(5, 7);
 }
-// Se registran en Taller (app) con kilometraje, no como gasto por Telegram.
+// Trabajos de Taller: se guardan en Taller (historial mecánico) y además como gasto.
 const tallerCategories = new Set<Categoria>(["cambio_aceite", "mantencion"]);
-const tallerMessage = "Los cambios de aceite y mantenciones se registran en Taller de LokiGastos, con el kilometraje actual y el del próximo cambio.";
+const fmt = (n: number) => n.toLocaleString("es-CL");
+const tallerLabel = (tipo: string) => tallerLabels[tipo as TallerTipo] ?? "Taller";
+function validKm(km: number | undefined): km is number {
+  return km !== undefined && Number.isSafeInteger(km) && km > 0 && km <= 2000000;
+}
 const input = {
   user: v.string(), update: v.number(), text: v.string(), day: v.string(),
   photo: v.optional(v.id("_storage")), callback: v.optional(v.string()),
@@ -40,7 +44,24 @@ function getDriver(ctx: Reader, user: string) {
 function getUpdate(ctx: Reader, update: number) {
   return ctx.db.query("telegramUpdates").withIndex("by_update", q => q.eq("update", update)).unique();
 }
-const welcome = "Envía un gasto o arriendo por vez. Por ejemplo: «Bencina 15000 mg azul» o «Comisión 3 días jolion blanco». Puedes adjuntar la boleta antes de confirmar.";
+const welcome = "Escríbeme como se lo dirías a alguien, una cosa por mensaje. Por ejemplo: «bencina 15000 mg azul», «arriendo 3 días jolion blanco ayer» o «neumáticos RFPY44 180 lucas». Escribe /ayuda para ver todo lo que entiendo.";
+const ayuda = [
+  "Escríbeme como se lo dirías a alguien, una cosa por mensaje. Antes de guardar te muestro el resumen con botones.",
+  "",
+  "🚗 Arriendo: «arriendo 3 días mg azul ayer»",
+  "🧽 Lavado: «lavado RFPY44» (te ofrezco la tarifa) o «lavado RFPY44 12 lucas»",
+  "⛽ Gasto de entrega: «bencina 15000 jolion blanco», «estacionamiento 2500», «uber 8 lucas», «almuerzo 6000»",
+  "💵 Efectivo recibido: «efectivo 50000 TTGV44» o «abono 30 lucas»",
+  "🔧 Taller (queda en Taller y también en Gastos):",
+  "  «cambio de aceite TTGV44 45000 km 85000 próximo 95000»",
+  "  «neumáticos RFPY44 180 lucas» · «frenos VLWJ29 120000»",
+  "  También: batería, filtros, reparación, revisión, mantención.",
+  "",
+  "Patente: TTGV44 o el apodo (mg azul, mg papi, jolion blanco…).",
+  "Fecha: hoy, ayer o 15/11. Monto: 15000, 15.000 o 15 lucas.",
+  "Kilometraje: «km 85000» y «próximo 95000».",
+  "Puedes mandar la foto de la boleta y leo el monto.",
+].join("\n");
 const unauthorized = "Para registrar gastos necesitas el enlace de invitación de la empresa.";
 function validDay(day: string) {
   if (!/^\d{4}-\d\d-\d\d$/.test(day)) return false;
@@ -100,7 +121,10 @@ function review(draft: Draft, vehicles: Vehicle[], tarifas: Tarifas, candidates?
   const {revision, category, amount, days, day, photo} = draft;
   const vehicle = vehicles.find(v => v._id === draft.vehicle);
   const dayText = days !== undefined ? `${days} ${days === 1 ? "día" : "días"}` : undefined;
-  const line = [day, vehicle?.patente, category && categoryLabels[category], dayText,
+  const taller = draft.tallerTipo;
+  const kmText = [draft.kilometraje !== undefined ? `km ${fmt(draft.kilometraje)}` : undefined,
+    draft.proximoKm !== undefined ? `próximo ${fmt(draft.proximoKm)}` : undefined].filter(Boolean).join(" → ") || undefined;
+  const line = [day, vehicle?.patente, taller ? "🔧 " + tallerLabel(taller) : category && categoryLabels[category], dayText, kmText,
     amount !== undefined ? "$" + amount.toLocaleString("es-CL") : undefined,
     photo ? "Con boleta" : "Sin boleta"].filter(Boolean).join(" · ");
   const cancel = [{label: "Descartar", data: `x:${revision}`}];
@@ -112,8 +136,29 @@ function review(draft: Draft, vehicles: Vehicle[], tarifas: Tarifas, candidates?
     buttons = rows(choices.slice(0, 20).map(v => ({label: v.patente, data: `v:${revision}:${v.patente}`})));
     prompt = vehicles.length ? "Elige la patente o escríbela." : "Primero registra un vehículo activo en LokiGastos.";
   } else if (!category) {
-    buttons = rows(Object.entries(categoryLabels).filter(([key]) => !tallerCategories.has(key as Categoria)).map(([key, label]) => ({label, data: `c:${revision}:${key}`})));
+    buttons = rows([
+      ...Object.entries(categoryLabels).filter(([key]) => !tallerCategories.has(key as Categoria)).map(([key, label]) => ({label, data: `c:${revision}:${key}`})),
+      {label: "🔧 Taller", data: `c:${revision}:mantencion`},
+    ]);
     prompt = "Elige la categoría.";
+  } else if (tallerCategories.has(category) && !taller) {
+    buttons = rows(tallerTipos.map(t => ({label: tallerLabels[t], data: `y:${revision}:${t}`})));
+    prompt = "¿Qué trabajo de taller fue?";
+  } else if (taller) {
+    const km = draft.kilometraje;
+    if (amount === undefined) {
+      buttons = [];
+      prompt = "Escribe el costo en pesos (ej: 45000 o 45 lucas).";
+    } else if (taller === "cambio_aceite" && km === undefined) {
+      buttons = [];
+      prompt = "Escribe el kilometraje actual del auto (ej: km 85000).";
+    } else if (taller === "cambio_aceite" && draft.proximoKm === undefined) {
+      buttons = rows([5000, 7000, 10000].map(n => ({label: `${fmt(km! + n)} km (+${fmt(n)})`, data: `k:${revision}:${km! + n}`})));
+      prompt = "¿A qué kilometraje toca el próximo cambio? Elige o escríbelo (ej: próximo 95000).";
+    } else {
+      buttons = [[{label: "Guardar en Taller y Gastos", data: `g:${revision}`}]];
+      prompt = "Revisa antes de guardar. Quedará en Taller y también como gasto." + (km === undefined ? " Si quieres, agrega el kilometraje (km 85000)." : "");
+    }
   } else if (category === "comision" && days === undefined && amount === undefined) {
     buttons = rows([1, 2, 3, 4, 5, 7].map(d => ({
       label: `${d} ${d === 1 ? "día" : "días"}`,
@@ -161,13 +206,19 @@ async function process(ctx: MutationCtx, args: Input, driver: Driver): Promise<R
     ctx.db.query("vehiculos").withIndex("by_activo", q => q.eq("activo", true)).take(500),
     getTarifas(ctx),
   ]);
-  if (/^\/(start|ayuda|help)(?:\s|$)/.test(args.text)) {
+  if (/^\/(ayuda|help)(?:\s|$)/.test(args.text.trim())) {
+    if (!current) return { text: ayuda };
+    const open = review(current, vehicles, tarifas);
+    return { ...open, text: ayuda + "\n\nTienes esto abierto:\n" + open.text };
+  }
+  if (/^\/start(?:\s|$)/.test(args.text)) {
     return current ? review(current, vehicles, tarifas) : { text: welcome };
   }
   if (args.callback && !current) return { text: "Ese gasto ya se cerró. " + welcome };
   const draft: Draft = current ? {
     user: current.user, day: current.day, category: current.category, amount: current.amount,
     days: current.days, amountFromReceipt: current.amountFromReceipt, dateSource: current.dateSource,
+    tallerTipo: current.tallerTipo, kilometraje: current.kilometraje, proximoKm: current.proximoKm,
     vehicle: current.vehicle, notes: current.notes, photo: current.photo, revision: args.update,
   } : { user: args.user, day: args.day, dateSource: "default", notes: "", revision: args.update };
   let candidates: string[] | undefined;
@@ -215,10 +266,34 @@ async function process(ctx: MutationCtx, args: Input, driver: Driver): Promise<R
         text: `Arriendo guardado: ${vehicle.patente} · ${current.days} ${dayLabel} ($${comisionDias.toLocaleString("es-CL")}).`,
       };
     }
-    if (action === "s" && current.category && tallerCategories.has(current.category)) {
-      if (current.photo) await ctx.storage.delete(current.photo);
+    if (action === "g" && vehicle && current.tallerTipo && current.amount !== undefined) {
+      const tipo = current.tallerTipo;
+      const km = current.kilometraje;
+      const prox = current.proximoKm;
+      if (tipo === "cambio_aceite" && (!validKm(km) || !validKm(prox) || prox <= km)) {
+        const pending = review(current, vehicles, tarifas);
+        return { ...pending, text: "Para el cambio de aceite falta el kilometraje actual y el del próximo cambio.\n" + pending.text };
+      }
+      const label = tallerLabel(tipo);
+      // La misma foto queda en ambos registros; al borrar uno se conserva si el otro la usa.
+      await ctx.db.insert("mantenciones", {
+        vehiculoId: vehicle._id, fecha: current.day, tipo, descripcion: label,
+        kilometraje: validKm(km) ? km : undefined, proximoKm: validKm(prox) ? prox : undefined,
+        costo: current.amount, fotoId: current.photo, notas: current.notes || undefined,
+      });
+      await ctx.db.insert("gastos", {
+        vehiculoId: vehicle._id, monto: current.amount, categoria: tallerCategoria(tipo as TallerTipo),
+        fecha: current.day, mes: current.day.slice(0, 7), fotoId: current.photo, pagado: false,
+        descripcion: [label + " (Taller)", current.notes].filter(Boolean).join("\n"),
+        senderNombre: driver.name, telegramUser: driver.user,
+      });
       await ctx.db.delete("telegramDrafts", current._id);
-      return { text: tallerMessage };
+      const kms = [validKm(km) ? `km ${fmt(km)}` : "", validKm(prox) ? `próximo ${fmt(prox)}` : ""].filter(Boolean).join(" → ");
+      return { text: `Guardado en Taller y Gastos: ${vehicle.patente} · ${label} · $${fmt(current.amount)}${kms ? " · " + kms : ""}.` };
+    }
+    if ((action === "s" || action === "g") && current.category && tallerCategories.has(current.category)) {
+      const pending = review(current, vehicles, tarifas);
+      return { ...pending, text: "Faltan datos del trabajo de taller.\n" + pending.text };
     }
     if (action === "s" && vehicle && current.amount !== undefined && current.category) {
       await ctx.db.insert("gastos", { vehiculoId: vehicle._id, monto: current.amount, categoria: current.category,
@@ -235,9 +310,18 @@ async function process(ctx: MutationCtx, args: Input, driver: Driver): Promise<R
       draft.dateSource = "text";
     }
     if (action === "v") draft.vehicle = vehicles.find(v => v.patente === value)?._id;
-    if (action === "c" && Object.hasOwn(categoryLabels, value) && !tallerCategories.has(value as Categoria)) {
+    if (action === "c" && Object.hasOwn(categoryLabels, value)) {
       draft.category = value as Categoria;
+      draft.tallerTipo = value === "cambio_aceite" ? "cambio_aceite" : undefined;
       applyComisionAmount(draft, tarifas);
+    }
+    if (action === "y" && (tallerTipos as string[]).includes(value)) {
+      draft.tallerTipo = value as TallerTipo;
+      draft.category = tallerCategoria(value as TallerTipo);
+    }
+    if (action === "k") {
+      const km = Number(value);
+      if (validKm(km) && (draft.kilometraje === undefined || km > draft.kilometraje)) draft.proximoKm = km;
     }
     if (action === "m") {
       const amount = Number(value);
@@ -256,20 +340,26 @@ async function process(ctx: MutationCtx, args: Input, driver: Driver): Promise<R
     }
   } else {
     const parsed = parseExpense(args.text, vehicles, args.day);
+    // En un cambio de aceite con costo ya escrito, un número suelto es el kilometraje que se pidió.
+    if (current?.tallerTipo === "cambio_aceite" && current.amount !== undefined && !current.amountFromReceipt
+      && parsed.amount !== undefined && !parsed.category && parsed.kilometraje === undefined && parsed.proximoKm === undefined) {
+      if (current.kilometraje === undefined) parsed.kilometraje = parsed.amount;
+      else if (current.proximoKm === undefined) parsed.proximoKm = parsed.amount;
+      if (parsed.kilometraje !== undefined || parsed.proximoKm !== undefined) parsed.amount = undefined;
+    }
     // Conflicting details often mean the driver has started describing another expense.
     // Keep the first intact, including its receipt, until the driver closes it.
     if (current && ((current.amount !== undefined && !current.amountFromReceipt && parsed.amount !== undefined && parsed.amount !== current.amount)
       || (current.days !== undefined && parsed.days !== undefined && parsed.days !== current.days)
       || (current.category && parsed.category && current.category !== parsed.category)
+      || (current.tallerTipo && parsed.tallerTipo && current.tallerTipo !== parsed.tallerTipo)
       || (current.vehicle && parsed.vehicleId && current.vehicle !== parsed.vehicleId)
       || (current.photo && args.photo && args.photo !== current.photo))) {
       const original = review(current, vehicles, tarifas);
       return { ...original, text: "Hay un gasto abierto con datos distintos. Guarda o descarta ese gasto y vuelve a enviar el nuevo.\n" + original.text };
     }
     if (parsed.problem) feedback = parsed.problem;
-    else if (parsed.category && tallerCategories.has(parsed.category)) {
-      return { text: tallerMessage + (current ? "\n" + review(current, vehicles, tarifas).text : "") };
-    } else {
+    else {
       if (parsed.amount !== undefined && Number.isSafeInteger(parsed.amount) && parsed.amount > 0) {
         draft.amount = parsed.amount;
         draft.amountFromReceipt = false;
@@ -278,6 +368,13 @@ async function process(ctx: MutationCtx, args: Input, driver: Driver): Promise<R
         draft.days = parsed.days;
       }
       if (parsed.category) draft.category = parsed.category;
+      if (parsed.tallerTipo) draft.tallerTipo = parsed.tallerTipo;
+      if (validKm(parsed.kilometraje)) draft.kilometraje = parsed.kilometraje;
+      if (validKm(parsed.proximoKm)) draft.proximoKm = parsed.proximoKm;
+      if (draft.kilometraje !== undefined && draft.proximoKm !== undefined && draft.proximoKm <= draft.kilometraje) {
+        draft.proximoKm = undefined;
+        feedback = "El próximo cambio debe ser mayor al kilometraje actual.";
+      }
       if (parsed.vehicleId) draft.vehicle = vehicles.find(v => v._id === parsed.vehicleId)?._id;
       if (parsed.date && validDay(parsed.date)) {
         draft.day = parsed.date;
