@@ -73,6 +73,7 @@ input[type=checkbox]{width:auto;min-height:0;margin:0 6px 0 0;vertical-align:mid
 .input-patente{text-transform:uppercase;letter-spacing:0.12em;font-weight:600;font-size:20px;text-align:center}
 .inline-select{margin:0;width:auto;min-width:140px;min-height:40px;padding:6px 10px;font-size:14px}
 .field-inline{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px;font-size:13px}
+.input-dias{margin:0;width:90px;min-height:44px;text-align:center;font-size:20px;font-weight:600}
 
 /* Monto */
 .monto-wrap{position:relative}

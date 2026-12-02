@@ -91,7 +91,7 @@ export const create = mutation({
   handler: async (ctx, args) => {
     requirePin(args.pin);
     await getVehiculoOrThrow(ctx, args.vehiculoId);
-    const { tarifaDia, tarifaLavado } = await getTarifas(ctx);
+    const { tarifaDia } = await getTarifas(ctx);
     const dias = calcularDias(args.inicio, args.termino);
     return await ctx.db.insert("arriendos", {
       vehiculoId: args.vehiculoId,
@@ -101,7 +101,8 @@ export const create = mutation({
       cliente: args.cliente?.trim() || undefined,
       notas: args.notas?.trim() || undefined,
       comisionDias: dias * tarifaDia,
-      lavado: tarifaLavado,
+      // El lavado se registra aparte como gasto de categoría "lavado"
+      lavado: 0,
       mes: mesDe(args.inicio),
       pagado: false,
     });

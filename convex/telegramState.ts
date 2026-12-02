@@ -140,10 +140,9 @@ function review(draft: Draft, vehicles: Vehicle[], tarifas: Tarifas, candidates?
     prompt = "¿Qué día empezó el arriendo? Elige la fecha o escríbela (DD/MM).";
   } else if (category === "comision" && days !== undefined) {
     const comisionDias = days * tarifas.tarifaDia;
-    const total = comisionDias + tarifas.tarifaLavado;
-    breakdown = `\n${dayText} ($${comisionDias.toLocaleString("es-CL")}) + lavado ($${tarifas.tarifaLavado.toLocaleString("es-CL")}) = $${total.toLocaleString("es-CL")}`;
+    breakdown = `\n${dayText} ($${comisionDias.toLocaleString("es-CL")})`;
     buttons = [
-      [{label: `Guardar arriendo (+ $${tarifas.tarifaLavado.toLocaleString("es-CL")} lavado)`, data: `a:${revision}`}],
+      [{label: `Guardar arriendo ($${comisionDias.toLocaleString("es-CL")})`, data: `a:${revision}`}],
       [{label: `Guardar solo comisión ($${amount.toLocaleString("es-CL")})`, data: `s:${revision}`}],
     ];
     prompt = "Revisa el detalle antes de guardarlo.";
@@ -194,7 +193,8 @@ async function process(ctx: MutationCtx, args: Input, driver: Driver): Promise<R
     if (action === "a" && vehicle && current.category === "comision" && current.days !== undefined
       && Number.isSafeInteger(current.days) && current.days >= 1 && current.days <= 60) {
       const comisionDias = current.days * tarifas.tarifaDia;
-      const lavado = tarifas.tarifaLavado;
+      // El lavado se registra aparte como gasto de categoría "lavado"
+      const lavado = 0;
       await ctx.db.insert("arriendos", {
         vehiculoId: vehicle._id,
         inicio: current.day,
@@ -212,7 +212,7 @@ async function process(ctx: MutationCtx, args: Input, driver: Driver): Promise<R
       await ctx.db.delete("telegramDrafts", current._id);
       const dayLabel = current.days === 1 ? "día" : "días";
       return {
-        text: `Arriendo guardado: ${vehicle.patente} · ${current.days} ${dayLabel} ($${comisionDias.toLocaleString("es-CL")}) + lavado ($${lavado.toLocaleString("es-CL")}) = $${(comisionDias + lavado).toLocaleString("es-CL")}.`,
+        text: `Arriendo guardado: ${vehicle.patente} · ${current.days} ${dayLabel} ($${comisionDias.toLocaleString("es-CL")}).`,
       };
     }
     if (action === "s" && current.category && tallerCategories.has(current.category)) {
