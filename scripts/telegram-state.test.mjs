@@ -148,7 +148,7 @@ test("category buttons include Lavado and Comisión, and Lavado offers quick tar
   assert.equal(f.table("telegramDrafts").size, 0);
 });
 
-test("comision with days can be saved as an arriendo with lavado", async () => {
+test("comision with days is saved as an arriendo without lavado", async () => {
   const f = fixture();
   await f.inviteDriver();
   const vehicle = await f.db.insert("vehiculos", { patente: "TTGV44", marca: "MG", modelo: "ZS", activo: true });
@@ -160,7 +160,8 @@ test("comision with days can be saved as an arriendo with lavado", async () => {
   assert.match(early.text, /Falta la fecha del arriendo/);
   assert.equal(f.table("arriendos").size, 0);
   const draftReply = await f.send(4, { callback: "f:2:2026-11-27" });
-  assert.match(draftReply.text, /3 días \(\$15\.000\) \+ lavado \(\$10\.000\) = \$25\.000/);
+  assert.match(draftReply.text, /3 días \(\$15\.000\)\n/);
+  assert.doesNotMatch(draftReply.text, /lavado/);
   const buttons = draftReply.buttons.flat();
   const arriendoBtn = buttons.find(b => b.data === "a:4");
   const soloBtn = buttons.find(b => b.data === "s:4");
@@ -173,7 +174,7 @@ test("comision with days can be saved as an arriendo with lavado", async () => {
   assert.match(conflict.text, /datos distintos/);
 
   const saved = await f.send(6, { callback: "a:4" });
-  assert.match(saved.text, /Arriendo guardado: TTGV44 · 3 días \(\$15\.000\) \+ lavado \(\$10\.000\) = \$25\.000\./);
+  assert.match(saved.text, /Arriendo guardado: TTGV44 · 3 días \(\$15\.000\)\./);
   assert.equal(f.table("telegramDrafts").size, 0);
   assert.equal(f.table("gastos").size, 0);
   assert.equal(f.table("arriendos").size, 1);
@@ -183,7 +184,7 @@ test("comision with days can be saved as an arriendo with lavado", async () => {
   assert.equal(arriendo.termino, "2026-11-29");
   assert.equal(arriendo.dias, 3);
   assert.equal(arriendo.comisionDias, 15000);
-  assert.equal(arriendo.lavado, 10000);
+  assert.equal(arriendo.lavado, 0);
   assert.equal(arriendo.mes, "2026-11");
   assert.equal(arriendo.pagado, false);
   assert.equal(arriendo.senderNombre, "Viviana");
@@ -203,7 +204,7 @@ test("tapping Comisión and a day button can save solo comisión as a gastos row
   const askDay = await f.send(4, { callback: day3.data });
   assert.match(askDay.text, /Qué día empezó el arriendo/);
   const ready = await f.send(5, { text: "28/11" });
-  assert.match(ready.text, /3 días \(\$15\.000\) \+ lavado \(\$10\.000\) = \$25\.000/);
+  assert.match(ready.text, /3 días \(\$15\.000\)\nRevisa/);
   const saved = await f.send(6, { callback: "s:5" });
   assert.match(saved.text, /Gasto guardado: VLWJ29 · Comisión · \$15\.000\./);
   assert.equal(f.table("arriendos").size, 0);
@@ -227,23 +228,77 @@ test("saving an arriendo deletes any unused draft photo from storage", async () 
   assert.deepEqual(f.deletedPhotos, ["unused-photo"]);
 });
 
-test("cambio de aceite y mantención se derivan a Taller y no se guardan como gasto", async () => {
+test("cambio de neumáticos se guarda en Taller y en Gastos con la misma boleta", async () => {
+  const f = fixture();
+  await f.inviteDriver();
+  const vehicle = await f.db.insert("vehiculos", { patente: "RFPY44", activo: true });
+  const draft = await f.send(2, { text: "cambio de neumaticos RFPY44 180 lucas", photo: "boleta-1" });
+  assert.match(draft.text, /🔧 Neumáticos · \$180\.000 · Con boleta/);
+  const save = draft.buttons.flat().find(b => b.data === "g:2");
+  assert.ok(save);
+  const saved = await f.send(3, { callback: "g:2" });
+  assert.match(saved.text, /Guardado en Taller y Gastos: RFPY44 · Neumáticos · \$180\.000\./);
+  const [mant] = f.table("mantenciones").values();
+  assert.equal(mant.vehiculoId, vehicle);
+  assert.equal(mant.tipo, "neumaticos");
+  assert.equal(mant.costo, 180000);
+  assert.equal(mant.fotoId, "boleta-1");
+  const [gasto] = f.table("gastos").values();
+  assert.equal(gasto.categoria, "mantencion");
+  assert.equal(gasto.monto, 180000);
+  assert.equal(gasto.fotoId, "boleta-1");
+  assert.deepEqual(f.deletedPhotos, []);
+  assert.equal(f.table("telegramDrafts").size, 0);
+});
+
+test("cambio de aceite pide kilometraje y próximo cambio antes de guardar", async () => {
   const f = fixture();
   await f.inviteDriver();
   await f.db.insert("vehiculos", { patente: "TTGV44", marca: "MG", modelo: "ZS", activo: true });
-  for (const [update, text] of [[2, "cambio de aceite 45000 mg azul"], [3, "mantencion 80000 mg azul"]]) {
-    const reply = await f.send(update, { text });
-    assert.match(reply.text, /se registran en Taller/);
-  }
-  assert.equal(f.table("telegramDrafts").size, 0);
-  const pickCat = await f.send(4, { text: "mg azul" });
-  const labels = pickCat.buttons.flat().map(b => b.label);
-  assert.ok(!labels.includes("Cambio de aceite") && !labels.includes("Mantención"));
-  assert.ok(labels.includes("Aceite"));
-  await f.send(5, { callback: "c:4:cambio_aceite" });
-  const [draft] = f.table("telegramDrafts").values();
-  assert.equal(draft.category, undefined);
-  assert.equal(f.table("gastos").size, 0);
+  const askKm = await f.send(2, { text: "cambio de aceite mg azul 45 lucas" });
+  assert.match(askKm.text, /kilometraje actual/);
+  assert.ok(!askKm.buttons.flat().some(b => b.data.startsWith("g:")));
+  const askNext = await f.send(3, { text: "85000" });
+  assert.match(askNext.text, /km 85\.000/);
+  assert.match(askNext.text, /próximo cambio/);
+  const pick = askNext.buttons.flat().find(b => b.data === "k:3:95000");
+  assert.ok(pick);
+  const ready = await f.send(4, { callback: pick.data });
+  assert.match(ready.text, /km 85\.000 → próximo 95\.000/);
+  const saved = await f.send(5, { callback: "g:4" });
+  assert.match(saved.text, /Cambio de aceite · \$45\.000 · km 85\.000 → próximo 95\.000/);
+  const [mant] = f.table("mantenciones").values();
+  assert.equal(mant.kilometraje, 85000);
+  assert.equal(mant.proximoKm, 95000);
+  const [gasto] = f.table("gastos").values();
+  assert.equal(gasto.categoria, "cambio_aceite");
+});
+
+test("todo en una frase y Taller desde el menú de categorías", async () => {
+  const f = fixture();
+  await f.inviteDriver();
+  await f.db.insert("vehiculos", { patente: "TTGV44", activo: true });
+  const ready = await f.send(2, { text: "cambio aceite TTGV44 45.000 85.000 km prox 95.000" });
+  assert.ok(ready.buttons.flat().some(b => b.data === "g:2"));
+  await f.send(3, { callback: "x:2" });
+  const pickCat = await f.send(4, { text: "TTGV44 30000" });
+  const taller = pickCat.buttons.flat().find(b => b.label === "🔧 Taller");
+  assert.ok(taller);
+  const pickTipo = await f.send(5, { callback: taller.data });
+  assert.match(pickTipo.text, /Qué trabajo de taller/);
+  const ready2 = await f.send(6, { callback: "y:5:bateria" });
+  assert.match(ready2.text, /🔧 Batería/);
+  await f.send(7, { callback: "g:6" });
+  assert.equal(f.table("mantenciones").size, 1);
+  assert.equal(f.table("gastos").size, 1);
+});
+
+test("/ayuda muestra el lenguaje del bot", async () => {
+  const f = fixture();
+  await f.inviteDriver();
+  const help = await f.send(2, { text: "/ayuda" });
+  assert.match(help.text, /cambio de aceite TTGV44/);
+  assert.match(help.text, /arriendo 3 días/);
 });
 
 test("efectivo o abono se guarda como efectivo, y 'pagado en efectivo' no cambia la categoría", async () => {

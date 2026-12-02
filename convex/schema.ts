@@ -70,6 +70,7 @@ export default defineSchema({
     days: v.optional(v.number()),
     kilometraje: v.optional(v.number()),
     proximoKm: v.optional(v.number()),
+    tallerTipo: v.optional(tipoMantencion), // trabajo de Taller (va a Taller y a Gastos)
     amountFromReceipt: v.optional(v.boolean()),
     dateSource: v.optional(v.union(v.literal("default"), v.literal("receipt"), v.literal("text"))),
     category: v.optional(categoriaGasto),
