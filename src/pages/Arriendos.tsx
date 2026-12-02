@@ -36,11 +36,11 @@ export function Arriendos({ onAgregarGasto }: Props) {
   const [cliente, setCliente] = useState('')
   const [notas, setNotas] = useState('')
   const [guardando, setGuardando] = useState(false)
+  const [diasTxt, setDiasTxt] = useState<string | null>(null)
 
   const tarifaDia = config?.tarifaDia ?? 5000
-  const tarifaLavado = config?.tarifaLavado ?? 10000
   const dias = calcDias(inicio, termino)
-  const comision = dias > 0 ? dias * tarifaDia + tarifaLavado : 0
+  const comision = dias > 0 ? dias * tarifaDia : 0
   const activos = (vehiculos ?? []).filter((v) => v.activo)
   const usarChips = activos.length > 0 && activos.length <= 8
 
@@ -48,6 +48,7 @@ export function Arriendos({ onAgregarGasto }: Props) {
     const h = hoy()
     setInicio(h)
     setTermino(h)
+    setDiasTxt(null)
     setAbierto(true)
   }
 
@@ -58,7 +59,17 @@ export function Arriendos({ onAgregarGasto }: Props) {
 
   const cambiarInicio = (nuevo: string) => {
     setInicio(nuevo)
-    if (nuevo && termino < nuevo) setTermino(nuevo)
+    setDiasTxt(null)
+    if (!nuevo) return
+    // Mantiene la cantidad de días al mover el inicio
+    setTermino(sumarDias(nuevo, Math.max(1, dias)))
+  }
+
+  const cambiarDias = (txt: string) => {
+    const limpio = txt.replace(/\D/g, '').slice(0, 3)
+    setDiasTxt(limpio)
+    const n = parseInt(limpio, 10)
+    if (inicio && n >= 1) setTermino(sumarDias(inicio, n))
   }
 
   const onSubmit = async (e: FormEvent) => {
@@ -121,7 +132,6 @@ export function Arriendos({ onAgregarGasto }: Props) {
     }
   }
 
-  const atajosTermino = [1, 2, 3]
 
   return (
     <>
@@ -307,17 +317,21 @@ export function Arriendos({ onAgregarGasto }: Props) {
             </div>
             <div className="field">
               <label htmlFor="arr-termino">Término</label>
-              <input id="arr-termino" type="date" value={termino} min={inicio} onChange={(e) => setTermino(e.target.value)} required />
-              <div className="quick-row" role="group" aria-label="Atajos de término">
-                {atajosTermino.map((n) => {
-                  const val = inicio ? sumarDias(inicio, n) : ''
-                  return (
-                    <button key={n} type="button" className={'chip chip-sm' + (val && termino === val ? ' active' : '')} onClick={() => val && setTermino(val)} disabled={!inicio}>
-                      +{n}
-                      {n === 1 ? ' día' : ''}
-                    </button>
-                  )
-                })}
+              <input id="arr-termino" type="date" value={termino} min={inicio} onChange={(e) => { setTermino(e.target.value); setDiasTxt(null) }} required />
+              <div className="field-inline">
+                <label htmlFor="arr-dias">Días</label>
+                <input
+                  id="arr-dias"
+                  className="input-dias"
+                  type="text"
+                  inputMode="numeric"
+                  pattern="[0-9]*"
+                  value={diasTxt ?? String(dias)}
+                  onChange={(e) => cambiarDias(e.target.value)}
+                  onFocus={(e) => e.target.select()}
+                  onBlur={() => setDiasTxt(null)}
+                  disabled={!inicio}
+                />
               </div>
             </div>
           </div>
@@ -337,7 +351,7 @@ export function Arriendos({ onAgregarGasto }: Props) {
             <div className="comision-label">Comisión de esta entrega</div>
             <div className="comision-value">{clp(comision)}</div>
             <div className="comision-detalle">
-              {dias} día{dias === 1 ? '' : 's'} × {clp(tarifaDia)} + lavado {clp(tarifaLavado)}
+              {dias} día{dias === 1 ? '' : 's'} × {clp(tarifaDia)}
             </div>
           </div>
         </form>
