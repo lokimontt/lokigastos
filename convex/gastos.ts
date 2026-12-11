@@ -3,7 +3,11 @@ import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { categoriaGasto } from "./schema";
-import { cargarVehiculosConDueno, getVehiculoOrThrow, mesDe, requirePin } from "./lib";
+import { cargarVehiculosConDueno, getVehiculoOrThrow, hoyChile, mesDe, requirePin } from "./lib";
+import { conciliarPersona, MSG_DESHACER_PRIMERO, pagoQueCerro, personaDe } from "./pagos";
+
+const MSG_EFECTIVO_APLICADO =
+  "Este efectivo ya pagó registros: deshaz ese pago en Inicio → Historial de pagos primero";
 
 export const list = query({
   args: {
@@ -134,7 +138,7 @@ export const create = mutation({
     rechazarCategoriaTaller(args.categoria);
     validarMonto(args.monto);
     if (args.fotoId !== undefined) await assertFotoExiste(ctx, args.fotoId);
-    return await ctx.db.insert("gastos", {
+    const id = await ctx.db.insert("gastos", {
       vehiculoId: args.vehiculoId,
       arriendoId: args.arriendoId,
       categoria: args.categoria,
@@ -145,6 +149,9 @@ export const create = mutation({
       fotoId: args.fotoId,
       pagado: false,
     });
+    // Registros de la web son de Viviana (sin senderNombre)
+    await conciliarPersona(ctx, personaDe({}), hoyChile());
+    return id;
   },
 });
 
@@ -172,6 +179,32 @@ export const update = mutation({
     const patch: Partial<Omit<Doc<"gastos">, "_id" | "_creationTime">> = {};
     const vehiculoId = campos.vehiculoId ?? gasto.vehiculoId;
 
+    // Efectivo ya usado para pagar: no se puede desarmar desde aquí
+    const aplicado = gasto.categoria === "efectivo" ? (gasto.aplicado ?? 0) : 0;
+    if (aplicado > 0) {
+      if (
+        (campos.categoria !== undefined && campos.categoria !== "efectivo") ||
+        (campos.monto !== undefined && campos.monto < aplicado) ||
+        (campos.pagado !== undefined && campos.pagado !== gasto.pagado)
+      ) {
+        throw new Error(MSG_EFECTIVO_APLICADO);
+      }
+    }
+    const cambiaEfectivo =
+      campos.categoria !== undefined &&
+      (campos.categoria === "efectivo") !== (gasto.categoria === "efectivo");
+    if (cambiaEfectivo && gasto.pagado) {
+      throw new Error("El registro está pagado: desmárcalo antes de cambiarlo a o desde efectivo");
+    }
+    if (
+      gasto.categoria !== "efectivo" &&
+      gasto.pagado &&
+      campos.pagado === false &&
+      (await pagoQueCerro(ctx, { tabla: "gastos", doc: gasto }))
+    ) {
+      throw new Error(MSG_DESHACER_PRIMERO);
+    }
+
     if (campos.vehiculoId !== undefined) {
       await getVehiculoOrThrow(ctx, campos.vehiculoId);
       patch.vehiculoId = campos.vehiculoId;
@@ -194,6 +227,8 @@ export const update = mutation({
     if (campos.monto !== undefined) {
       validarMonto(campos.monto);
       patch.monto = campos.monto;
+      // Efectivo usado en parte: queda abierto si ahora tiene saldo sin usar
+      if (aplicado > 0) patch.pagado = campos.monto <= aplicado;
     }
     if (campos.fecha !== undefined) {
       patch.fecha = campos.fecha;
@@ -212,9 +247,10 @@ export const update = mutation({
       }
       patch.fotoId = nuevaFoto;
     }
-    if (campos.pagado !== undefined) patch.pagado = campos.pagado;
+    if (campos.pagado !== undefined && aplicado === 0) patch.pagado = campos.pagado;
 
     await ctx.db.patch("gastos", id, patch);
+    await conciliarPersona(ctx, personaDe(gasto), hoyChile());
     return null;
   },
 });
@@ -226,8 +262,12 @@ export const remove = mutation({
     requirePin(pin);
     const gasto = await ctx.db.get("gastos", id);
     if (!gasto) throw new Error("Gasto no encontrado");
+    if (gasto.categoria === "efectivo" && (gasto.aplicado ?? 0) > 0) {
+      throw new Error(MSG_EFECTIVO_APLICADO);
+    }
     if (gasto.fotoId) await borrarFotoSiExiste(ctx, gasto.fotoId);
     await ctx.db.delete("gastos", id);
+    await conciliarPersona(ctx, personaDe(gasto), hoyChile());
     return null;
   },
 });
@@ -240,7 +280,7 @@ export const descartarFoto = mutation({
     requirePin(pin);
     const enUso = await ctx.db
       .query("gastos")
-      .filter((q) => q.eq(q.field("fotoId"), fotoId))
+      .withIndex("by_fotoId", (q) => q.eq("fotoId", fotoId))
       .first();
     if (enUso) throw new Error("La foto está asociada a un gasto");
     await borrarFotoSiExiste(ctx, fotoId);

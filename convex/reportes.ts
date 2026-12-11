@@ -4,6 +4,12 @@ import type { Doc, Id } from "./_generated/dataModel";
 import type { QueryCtx } from "./_generated/server";
 import { categoriaGasto } from "./schema";
 import { cargarVehiculosConDueno, requirePin } from "./lib";
+import {
+  cargarPendientes,
+  efectivoPorEntregar,
+  sumaCargos,
+  sumaCreditos,
+} from "./pagos";
 
 async function cargarPeriodo(ctx: QueryCtx, mes: string | undefined) {
   let arriendos: Doc<"arriendos">[];
@@ -97,8 +103,9 @@ async function acumularPorVehiculo(ctx: QueryCtx, mes: string | undefined) {
   for (const g of gastos) {
     const a = getAcum(g.vehiculoId);
     if (g.categoria === "efectivo") {
+      // Efectivo recibido en el período: resta del total. No toca `pendiente`
+      // (cargos abiertos): el efectivo se concilia por persona, no por auto.
       a.efectivo += g.monto;
-      if (!g.pagado) a.pendiente -= g.monto;
       continue;
     }
     if (g.categoria === "comision") {
@@ -120,6 +127,10 @@ async function acumularPorVehiculo(ctx: QueryCtx, mes: string | undefined) {
   return { arriendos, gastos, vehiculosById, porVehiculo: [...acum.values()] };
 }
 
+/**
+ * @deprecated Inicio usa `pendientes`. Se mantiene para clientes con la versión
+ * anterior de la app mientras se despliega; se puede borrar después.
+ */
 export const resumen = query({
   args: { pin: v.string(), mes: v.optional(v.string()) },
   returns: v.object({
@@ -221,8 +232,9 @@ export const resumen = query({
         totalEfectivo += g.monto;
         p.efectivo += g.monto;
         if (!g.pagado) {
-          totalPendiente -= g.monto;
-          p.pendiente -= g.monto;
+          const restante = g.monto - (g.aplicado ?? 0);
+          totalPendiente -= restante;
+          p.pendiente -= restante;
         }
         continue;
       }
@@ -284,6 +296,184 @@ export const resumen = query({
           pendiente: pv.pendiente,
         }))
         .sort((a, b) => b.total - a.total || a.patente.localeCompare(b.patente)),
+    };
+  },
+});
+
+const montosValidator = {
+  dias: v.number(),
+  comisionDias: v.number(),
+  lavado: v.number(),
+  gastos: v.number(),
+};
+
+/**
+ * Inicio: solo lo que falta pagar. Se calcula únicamente con registros abiertos
+ * (índices by_pagado), así nada pagado aparece ni suma en ningún monto.
+ * - Con `mes`, los cargos (por vehículo, categoría, desglose) se filtran a ese mes
+ *   y "porPagar" es el bruto del mes; los saldos por persona siempre son totales.
+ * - Sin `mes`, porPagar = lo que se les debe ya descontado su abono/efectivo.
+ */
+export const pendientes = query({
+  args: { pin: v.string(), mes: v.optional(v.string()) },
+  returns: v.object({
+    porPagar: v.number(),
+    bruto: v.number(),
+    creditoDescontado: v.number(),
+    ...montosValidator,
+    entregas: v.number(),
+    totalEntregar: v.number(),
+    porCategoria: v.array(v.object({ categoria: categoriaGasto, total: v.number() })),
+    porPersona: v.array(
+      v.object({
+        nombre: v.string(),
+        bruto: v.number(), // cargos abiertos (todos los meses)
+        abono: v.number(), // abonos sin usar
+        efectivo: v.number(), // efectivo sin usar
+        saldo: v.number(), // bruto − abono − efectivo
+        entregar: v.array(
+          v.object({ duenoId: v.string(), dueno: v.string(), monto: v.number() }),
+        ),
+      }),
+    ),
+    porVehiculo: v.array(
+      v.object({
+        vehiculoId: v.id("vehiculos"),
+        patente: v.string(),
+        duenoId: v.string(), // "" = sin dueño
+        dueno: v.string(),
+        ...montosValidator,
+        pendiente: v.number(),
+      }),
+    ),
+  }),
+  handler: async (ctx, { pin, mes }) => {
+    requirePin(pin);
+    const [pendientesPorPersona, { vehiculosById }] = await Promise.all([
+      cargarPendientes(ctx),
+      cargarVehiculosConDueno(ctx),
+    ]);
+
+    const tot = { dias: 0, comisionDias: 0, lavado: 0, gastos: 0, entregas: 0 };
+    const porCat = new Map<Doc<"gastos">["categoria"], number>();
+    type AcumVeh = {
+      vehiculoId: Id<"vehiculos">;
+      patente: string;
+      duenoId: string;
+      dueno: string;
+      dias: number;
+      comisionDias: number;
+      lavado: number;
+      gastos: number;
+      pendiente: number;
+    };
+    const porVeh = new Map<Id<"vehiculos">, AcumVeh>();
+    const getVeh = (vehiculoId: Id<"vehiculos">) => {
+      let a = porVeh.get(vehiculoId);
+      if (!a) {
+        const veh = vehiculosById.get(vehiculoId);
+        a = {
+          vehiculoId,
+          patente: veh?.patente ?? "?",
+          duenoId: veh?.dueno ? veh.duenoId : "",
+          dueno: veh?.dueno?.nombre ?? "Sin dueño",
+          dias: 0,
+          comisionDias: 0,
+          lavado: 0,
+          gastos: 0,
+          pendiente: 0,
+        };
+        porVeh.set(vehiculoId, a);
+      }
+      return a;
+    };
+
+    let porPagar = 0;
+    let bruto = 0;
+    let creditoDescontado = 0;
+    let totalEntregar = 0;
+    const porPersona = [];
+    for (const [nombre, p] of pendientesPorPersona) {
+      const brutoPersona = sumaCargos(p.cargos);
+      const credito = sumaCreditos(p.creditos);
+      if (brutoPersona === 0 && credito === 0 && p.cargos.length === 0) continue;
+      const saldo = brutoPersona - credito;
+
+      const delPeriodo = p.cargos.filter((c) => mes === undefined || c.doc.mes === mes);
+      for (const c of delPeriodo) {
+        const a = getVeh(c.doc.vehiculoId);
+        a.pendiente += c.importe;
+        bruto += c.importe;
+        if (c.tabla === "arriendos") {
+          tot.dias += c.doc.dias;
+          tot.entregas++;
+          a.dias += c.doc.dias;
+          tot.comisionDias += c.doc.comisionDias;
+          a.comisionDias += c.doc.comisionDias;
+          tot.lavado += c.doc.lavado;
+          a.lavado += c.doc.lavado;
+          continue;
+        }
+        const g = c.doc;
+        porCat.set(g.categoria, (porCat.get(g.categoria) ?? 0) + g.monto);
+        if (g.categoria === "comision") {
+          tot.comisionDias += g.monto;
+          a.comisionDias += g.monto;
+        } else if (g.categoria === "lavado") {
+          tot.lavado += g.monto;
+          a.lavado += g.monto;
+        } else {
+          tot.gastos += g.monto;
+          a.gastos += g.monto;
+        }
+      }
+      if (saldo > 0) {
+        porPagar += saldo;
+        creditoDescontado += credito;
+      }
+
+      // Efectivo que sobra (ya no se le debe nada): es del dueño de cada auto
+      const entregarPorDueno = new Map<string, { duenoId: string; dueno: string; monto: number }>();
+      for (const e of efectivoPorEntregar(p)) {
+        const veh = vehiculosById.get(e.vehiculoId);
+        const duenoId = veh?.dueno ? (veh.duenoId as string) : "";
+        const prev = entregarPorDueno.get(duenoId);
+        if (prev) prev.monto += e.monto;
+        else entregarPorDueno.set(duenoId, { duenoId, dueno: veh?.dueno?.nombre ?? "Sin dueño", monto: e.monto });
+      }
+      const entregar = [...entregarPorDueno.values()].sort((a, b) => b.monto - a.monto);
+      totalEntregar += entregar.reduce((s, e) => s + e.monto, 0);
+
+      porPersona.push({
+        nombre,
+        bruto: brutoPersona,
+        abono: p.creditos.reduce((s, c) => s + (c.tipo === "pago" ? c.restante : 0), 0),
+        efectivo: p.creditos.reduce((s, c) => s + (c.tipo === "gasto" ? c.restante : 0), 0),
+        saldo,
+        entregar,
+      });
+    }
+
+    return {
+      // Con mes: bruto del mes (los créditos no son de un mes en particular)
+      porPagar: mes === undefined ? porPagar : bruto,
+      bruto,
+      creditoDescontado: mes === undefined ? creditoDescontado : 0,
+      dias: tot.dias,
+      comisionDias: tot.comisionDias,
+      lavado: tot.lavado,
+      gastos: tot.gastos,
+      entregas: tot.entregas,
+      totalEntregar,
+      porCategoria: [...porCat.entries()]
+        .map(([categoria, total]) => ({ categoria, total }))
+        .sort((a, b) => b.total - a.total),
+      porPersona: porPersona.sort(
+        (a, b) => b.saldo - a.saldo || a.nombre.localeCompare(b.nombre, "es"),
+      ),
+      porVehiculo: [...porVeh.values()].sort(
+        (a, b) => b.pendiente - a.pendiente || a.patente.localeCompare(b.patente),
+      ),
     };
   },
 });

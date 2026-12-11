@@ -13,19 +13,37 @@ function fixture() {
     return tables.get(name);
   };
   let sequence = 0;
+  const result = rows => ({
+    unique: async () => { assert(rows.length <= 1); return rows[0] ?? null; },
+    take: async n => rows.slice(0, n),
+    collect: async () => [...rows],
+    order: dir => result(dir === "desc" ? [...rows].reverse() : rows),
+    async *[Symbol.asyncIterator]() { yield* rows; },
+  });
   const db = {
     async insert(name, row) {
       const id = String(++sequence);
-      table(name).set(id, { ...row, _id: id });
+      table(name).set(id, { ...row, _id: id, _creationTime: sequence });
       return id;
+    },
+    async get(name, id) { return table(name).get(id) ?? null; },
+    async patch(name, id, fields) {
+      const next = { ...table(name).get(id) };
+      for (const [k, val] of Object.entries(fields)) {
+        if (val === undefined) delete next[k];
+        else next[k] = val;
+      }
+      table(name).set(id, next);
     },
     async replace(name, id, row) { table(name).set(id, { ...row, _id: id }); },
     async delete(name, id) { table(name).delete(id); },
     query(name) {
-      return { withIndex(_, range) {
-        const [key, value] = range({ eq: (key, value) => [key, value] });
-        const matches = [...table(name).values()].filter(row => row[key] === value);
-        return { unique: async () => { assert(matches.length <= 1); return matches[0] ?? null; }, take: async n => matches.slice(0, n) };
+      const all = () => [...table(name).values()];
+      return { ...result(all()), withIndex(_, range) {
+        const preds = [];
+        const q = { eq: (key, value) => { preds.push(row => row[key] === value); return q; } };
+        range?.(q);
+        return result(all().filter(row => preds.every(p => p(row))));
       } };
     },
   };
@@ -304,14 +322,32 @@ test("/ayuda muestra el lenguaje del bot", async () => {
 test("efectivo o abono se guarda como efectivo, y 'pagado en efectivo' no cambia la categoría", async () => {
   const f = fixture();
   await f.inviteDriver();
-  await f.db.insert("vehiculos", { patente: "TTGV44", marca: "MG", modelo: "ZS", activo: true });
+  const dueno = await f.db.insert("duenos", { nombre: "Carlos", activo: true });
+  const vehiculoId = await f.db.insert("vehiculos", { patente: "TTGV44", marca: "MG", modelo: "ZS", duenoId: dueno, activo: true });
+  // Se le deben 25.000 por un arriendo: el efectivo lo paga y sobran 15.000 para el dueño
+  await f.db.insert("arriendos", { vehiculoId, inicio: "2026-11-20", termino: "2026-11-24", dias: 5, comisionDias: 25000, lavado: 0, mes: "2026-11", pagado: false, senderNombre: "Viviana" });
   const draft = await f.send(2, { text: "efectivo 40000 mg azul" });
   assert.match(draft.text, /Efectivo \/ abono/);
   const saved = await f.send(3, { callback: "s:2" });
-  assert.match(saved.text, /Efectivo registrado: TTGV44 · \$40\.000\. Se descontará/);
+  assert.equal(saved.text, "Efectivo registrado: TTGV44 · $40.000. Se usaron $25.000 para pagar lo que se te debía. No se te debe nada: debes entregar $15.000 a Carlos.");
   const [row] = f.table("gastos").values();
   assert.equal(row.categoria, "efectivo");
   assert.equal(row.monto, 40000);
+  assert.equal(row.aplicado, 25000);
+  assert.equal([...f.table("arriendos").values()][0].pagado, true);
+  const [pago] = f.table("pagos").values();
+  assert.equal(pago.tipo, "efectivo");
+  assert.equal(pago.fecha, "2026-11-29");
+  // Un gasto nuevo se paga solo con el efectivo que tiene
+  await f.send(5, { text: "bencina 10000 mg azul" });
+  const gasto = await f.send(6, { callback: "s:5" });
+  assert.match(gasto.text, /Quedó pagado con el efectivo o abono que tenías \(\$10\.000\)/);
+  // Efectivo que no alcanza para nada: queda a favor
+  await f.send(7, { text: "estacionamiento 9000 mg azul" });
+  await f.send(8, { callback: "s:7" });
+  await f.send(9, { text: "efectivo 2000 mg azul" });
+  const poco = await f.send(10, { callback: "s:9" });
+  assert.equal(poco.text, "Efectivo registrado: TTGV44 · $2.000. Aún se te deben $2.000.");
   const bencina = await f.send(4, { text: "bencina pagada en efectivo 15000 mg azul" });
   assert.match(bencina.text, /Bencina/);
 });

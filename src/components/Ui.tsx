@@ -49,17 +49,23 @@ export function CatBadge({ c }: { c: string }) {
   return <span className={'badge ' + i.badge}>{i.label}</span>
 }
 
-export function PagadoBadge({ pagado, efectivo }: { pagado: boolean; efectivo?: boolean }) {
+/**
+ * Estado de un registro. Efectivo: "Aplicado" cuando ya se usó entero (pagó cargos o
+ * se entregó al dueño), "Aplicado $X de $Y" si va en parte y "Por aplicar" si no se ha usado.
+ */
+export function PagadoBadge({ pagado, efectivo, monto, aplicado }: { pagado: boolean; efectivo?: boolean; monto?: number; aplicado?: number }) {
   if (efectivo) {
-    return pagado ? <span className="badge badge-gray">Descontado</span> : <span className="badge badge-green">Por descontar</span>
+    if (pagado) return <span className="badge badge-gray">Aplicado</span>
+    if (aplicado && monto) return <span className="badge badge-green">Aplicado {clp(aplicado)} de {clp(monto)}</span>
+    return <span className="badge badge-green">Por aplicar</span>
   }
   return pagado ? <span className="badge badge-green">Pagado</span> : <span className="badge badge-amber">Pendiente</span>
 }
 
-/** Saldo pendiente: positivo = se le debe a la persona; negativo = tiene efectivo de más. */
+/** Saldo: positivo = se le debe a la persona; negativo = tiene efectivo que debe entregar al dueño. */
 export function SaldoBadge({ pendiente, prefijo = 'Pendiente ', alDia }: { pendiente: number; prefijo?: string; alDia?: string }) {
   if (pendiente > 0) return <span className="badge badge-amber">{prefijo}{clp(pendiente)}</span>
-  if (pendiente < 0) return <span className="badge badge-red" title="El efectivo recibido supera lo que se le debe">Efectivo de más {clp(-pendiente)}</span>
+  if (pendiente < 0) return <span className="badge badge-red" title="Efectivo que le sobra: es del dueño del auto">Debe entregar {clp(-pendiente)}</span>
   return alDia ? <span className="badge badge-green">{alDia}</span> : null
 }
 

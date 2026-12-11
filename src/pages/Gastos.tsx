@@ -195,6 +195,17 @@ export function Gastos({ preset }: Props) {
     }
   }
 
+  // El efectivo se aplica solo (Inicio): aquí únicamente se puede reabrir uno
+  // descontado con el sistema anterior (sin "aplicado").
+  const botonPagado = (g: { _id: Id<'gastos'>; pagado: boolean; categoria: string; aplicado?: number }) => {
+    if (g.categoria === 'efectivo' && (!g.pagado || (g.aplicado ?? 0) > 0)) return null
+    return (
+      <button type="button" className={'btn btn-sm' + (g.pagado ? '' : ' btn-green')} onClick={() => togglePagado(g._id, !g.pagado)}>
+        {g.pagado ? 'Desmarcar' : 'Pagado'}
+      </button>
+    )
+  }
+
   const totalLista = (gastos ?? []).reduce((s, g) => s + (g.categoria === 'efectivo' ? -g.monto : g.monto), 0)
   const activos = (vehiculos ?? []).filter((v) => v.activo)
   const usarChipsVehiculo = activos.length > 0 && activos.length <= 8
@@ -255,12 +266,10 @@ export function Gastos({ preset }: Props) {
                     <CatBadge c={g.categoria} />
                   </div>
                 }
-                right={<PagadoBadge pagado={g.pagado} efectivo={g.categoria === 'efectivo'} />}
+                right={<PagadoBadge pagado={g.pagado} efectivo={g.categoria === 'efectivo'} monto={g.monto} aplicado={g.aplicado} />}
                 actions={
                   <>
-                    <button type="button" className={'btn btn-sm' + (g.pagado ? '' : ' btn-green')} onClick={() => togglePagado(g._id, !g.pagado)}>
-                      {g.pagado ? 'Desmarcar' : g.categoria === 'efectivo' ? 'Descontado' : 'Pagado'}
-                    </button>
+                    {botonPagado(g)}
                     <button type="button" className="btn btn-sm btn-danger" onClick={() => onEliminar(g._id, g.monto, g.categoria)}>
                       Eliminar
                     </button>
@@ -331,13 +340,11 @@ export function Gastos({ preset }: Props) {
                       )}
                     </td>
                     <td>
-                      <PagadoBadge pagado={g.pagado} efectivo={g.categoria === 'efectivo'} />
+                      <PagadoBadge pagado={g.pagado} efectivo={g.categoria === 'efectivo'} monto={g.monto} aplicado={g.aplicado} />
                     </td>
                     <td>
                       <div className="actions-cell">
-                        <button type="button" className={'btn btn-sm' + (g.pagado ? '' : ' btn-green')} onClick={() => togglePagado(g._id, !g.pagado)}>
-                          {g.pagado ? 'Desmarcar' : g.categoria === 'efectivo' ? 'Descontado' : 'Pagado'}
-                        </button>
+                        {botonPagado(g)}
                         <button type="button" className="btn btn-sm btn-danger" onClick={() => onEliminar(g._id, g.monto, g.categoria)}>
                           Eliminar
                         </button>
@@ -428,7 +435,8 @@ export function Gastos({ preset }: Props) {
             <Chips ariaLabel="Efectivo recibido" options={CATS_SALDO} value={categoria} onChange={elegirCategoria} />
             {esEfectivo ? (
               <p className="hint">
-                Efectivo que te pagó un cliente o un abono que recibiste. No es un gasto: se descuenta de tu saldo pendiente.
+                Efectivo que te pagó un cliente o un abono que recibiste. No es un gasto: se usa para pagar lo que se te debe; si
+                sobra, queda como efectivo por entregar al dueño del auto.
               </p>
             ) : (
               <p className="hint">Cambios de aceite y mantenciones se registran en Taller, con el kilometraje.</p>

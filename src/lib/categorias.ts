@@ -14,7 +14,7 @@ export const CATEGORIAS: { value: Categoria; label: string; badge: string; color
   { value: 'cambio_aceite', label: 'Cambio de aceite', badge: 'badge-red', color: '#E24B4A', entrega: false, taller: true },
   { value: 'mantencion', label: 'Mantención', badge: 'badge-red', color: '#A32D2D', entrega: false, taller: true },
   { value: 'otros', label: 'Otros', badge: 'badge-gray', color: '#444441', entrega: false },
-  // No es gasto: efectivo recibido (pago de cliente o abono) que se descuenta del saldo
+  // No es gasto: efectivo recibido (pago de cliente o abono) que paga lo que se le debe; lo que sobra es del dueño del auto
   { value: 'efectivo', label: 'Efectivo / abono', badge: 'badge-green', color: '#0F6E56', entrega: false, saldo: true },
 ]
 

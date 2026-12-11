@@ -32,6 +32,22 @@ export function calcularDias(inicio: string, termino: string): number {
   return Math.max(1, Math.round((fin - ini) / 86400000));
 }
 
+/** Fecha de hoy (YYYY-MM-DD) en Chile. Solo en mutations/actions (lee el reloj). */
+export function hoyChile(now: number = Date.now()): string {
+  try {
+    const s = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "America/Santiago",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(now);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  } catch {
+    // Sin datos de zona horaria: cae a UTC
+  }
+  return new Date(now).toISOString().slice(0, 10);
+}
+
 /** mes = YYYY-MM de una fecha YYYY-MM-DD */
 export function mesDe(fecha: string): string {
   parseFechaUTC(fecha); // valida
