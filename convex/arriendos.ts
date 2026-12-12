@@ -21,7 +21,7 @@ import {
   personaDe,
   quitarCargoEliminado,
 } from "./pagos";
-import { insertarCobro, validarMontoCobro } from "./cobros";
+import { insertarCobro, validarFechaCobro, validarMontoCobro } from "./cobros";
 import { insertarGasto } from "./gastos";
 
 export const list = query({
@@ -99,7 +99,10 @@ export const list = query({
           totalEntrega: a.comisionDias + a.lavado + gastosEntrega,
           cobros: (l?.cobros ?? []).map((c) => ({
             _id: c._id,
+            fecha: c.fecha,
             medio: c.medio,
+            esAbono: c.esAbono === true,
+            conFactura: c.conFactura === true,
             monto: c.monto,
             iva: c.iva,
             transbank: c.transbank,
@@ -132,6 +135,15 @@ const cobroCliente = v.object({
   recibio: v.optional(v.string()),
 });
 
+/** Abono (adelanto) que el cliente pagó a la empresa antes, con su propia fecha. */
+const abonoCliente = v.object({
+  medio: v.union(v.literal("tarjeta"), v.literal("transferencia")),
+  monto: v.number(),
+  fecha: v.string(), // YYYY-MM-DD
+  // Solo transferencia: con factura ⇒ descuenta IVA
+  conFactura: v.optional(v.boolean()),
+});
+
 /** Descripción del efectivo que pagó el cliente de un arriendo. */
 export function descripcionEfectivoCliente(cliente: string | undefined): string {
   return cliente ? `Pago del cliente ${cliente}` : "Pago del cliente";
@@ -150,6 +162,9 @@ export const create = mutation({
     // Tarjeta/factura ⇒ cobro a transferir al dueño; efectivo ⇒ gasto "efectivo"
     // de quien lo recibió (paga lo que se le debe; lo que sobra es del dueño).
     cobro: v.optional(cobroCliente),
+    // Abono previo (Transbank o transferencia) ⇒ otro cobro a transferir al dueño.
+    // Independiente de `cobro` (p. ej. abono por transferencia + resto en efectivo).
+    abono: v.optional(abonoCliente),
   },
   returns: v.id("arriendos"),
   handler: async (ctx, args) => {
@@ -169,6 +184,11 @@ export const create = mutation({
         if (!recibio) throw new ConvexError("Elige quién recibió el efectivo");
       }
     }
+    const abono = args.abono;
+    if (abono !== undefined) {
+      validarMontoCobro(abono.monto);
+      validarFechaCobro(abono.fecha);
+    }
     const id = await ctx.db.insert("arriendos", {
       vehiculoId: args.vehiculoId,
       inicio: args.inicio,
@@ -185,6 +205,19 @@ export const create = mutation({
       registradoPor: actorDe(args.actor),
     });
     const conciliar = new Set([personaDe({ senderNombre: persona })]);
+    if (abono !== undefined) {
+      await insertarCobro(ctx, {
+        vehiculoId: args.vehiculoId,
+        arriendoId: id,
+        fecha: abono.fecha,
+        medio: abono.medio,
+        conFactura: abono.conFactura,
+        esAbono: true,
+        monto: abono.monto,
+        descripcion: cliente,
+        actor: args.actor,
+      });
+    }
     if (cobro !== undefined && cobro.medio !== "efectivo") {
       await insertarCobro(ctx, {
         vehiculoId: args.vehiculoId,

@@ -138,7 +138,10 @@ test("arriendos.list devuelve los pagos del cliente y el efectivo no cuenta como
   assert.equal(f.cobros.length, 1);
   assert.deepEqual(
     { ...f.cobros[0], _id: undefined },
-    { _id: undefined, medio: "factura", monto: 119000, iva: 19000, transbank: 0, neto: 100000, transferido: false },
+    {
+      _id: undefined, fecha: "2026-11-10", medio: "factura", esAbono: false, conFactura: false,
+      monto: 119000, iva: 19000, transbank: 0, neto: 100000, transferido: false,
+    },
   );
   assert.equal(f.efectivoCliente, 0);
   assert.deepEqual(e.cobros, []);
@@ -188,4 +191,134 @@ test("cambiar el vehículo de un arriendo mueve sus cobros pendientes; con cobro
   await call(cobros.setTransferido, { id: c._id, transferido: true });
   await assert.rejects(call(arriendos.update, { id, vehiculoId }), /ya se transfirió/);
   assert.equal((await ctx.db.get("arriendos", id)).vehiculoId, otroVehiculo);
+});
+
+test("calcularCobro: transferencia sin factura no descuenta nada; con factura solo IVA", () => {
+  assert.deepEqual(cobros.calcularCobro(100000, "transferencia"), { iva: 0, transbank: 0, neto: 100000 });
+  assert.deepEqual(cobros.calcularCobro(100000, "transferencia", false), { iva: 0, transbank: 0, neto: 100000 });
+  assert.deepEqual(cobros.calcularCobro(119000, "transferencia", true), { iva: 19000, transbank: 0, neto: 100000 });
+  assert.deepEqual(cobros.calcularCobro(119000, "transferencia", true), cobros.calcularCobro(119000, "factura"));
+  // conFactura no cambia tarjeta ni factura
+  assert.deepEqual(cobros.calcularCobro(100000, "tarjeta", true), cobros.calcularCobro(100000, "tarjeta"));
+  assert.deepEqual(cobros.calcularCobro(100000, "tarjeta"), { iva: 15966, transbank: 2800, neto: 81234 });
+});
+
+test("arriendo con abono por transferencia + resto en efectivo: un cobro abono (su fecha, neto = monto) y un efectivo", async () => {
+  const { call, rows, vehiculoId } = await setup();
+  const id = await call(arriendos.create, base(vehiculoId, {
+    cliente: "Pérez",
+    cobro: { medio: "efectivo", monto: 50000, recibio: "Viviana" },
+    abono: { medio: "transferencia", monto: 100000, fecha: "2026-10-28" },
+  }));
+  const todos = rows("cobros");
+  assert.equal(todos.length, 1);
+  const [c] = todos;
+  assert.equal(c.arriendoId, id);
+  assert.equal(c.vehiculoId, vehiculoId);
+  assert.equal(c.esAbono, true);
+  assert.equal(c.medio, "transferencia");
+  assert.equal(c.conFactura, false);
+  assert.equal(c.fecha, "2026-10-28", "el abono lleva su propia fecha");
+  assert.equal(c.mes, "2026-10");
+  assert.deepEqual([c.monto, c.iva, c.transbank, c.neto], [100000, 0, 0, 100000]);
+  assert.equal(c.transferido, false);
+  assert.equal(c.registradoPor, "Ana");
+  assert.equal(c.descripcion, "Pérez");
+  const efectivo = rows("gastos").filter((g) => g.categoria === "efectivo");
+  assert.equal(efectivo.length, 1);
+  assert.equal(efectivo[0].monto, 50000);
+  assert.equal(efectivo[0].senderNombre, "Viviana");
+  assert.equal(efectivo[0].arriendoId, id);
+});
+
+test("abono por transferencia con factura descuenta IVA; por Transbank descuenta IVA + Transbank", async () => {
+  const { call, rows, vehiculoId } = await setup();
+  await call(arriendos.create, base(vehiculoId, { abono: { medio: "transferencia", monto: 119000, fecha: "2026-11-01", conFactura: true } }));
+  await call(arriendos.create, base(vehiculoId, { abono: { medio: "tarjeta", monto: 100000, fecha: "2026-11-02", conFactura: true } }));
+  const [transf, tarjeta] = rows("cobros");
+  assert.equal(transf.conFactura, true);
+  assert.deepEqual([transf.iva, transf.transbank, transf.neto], [19000, 0, 100000]);
+  assert.equal(tarjeta.esAbono, true);
+  assert.equal(tarjeta.medio, "tarjeta");
+  assert.equal(tarjeta.conFactura, undefined, "con factura solo aplica a transferencia");
+  assert.deepEqual({ iva: tarjeta.iva, transbank: tarjeta.transbank, neto: tarjeta.neto }, cobros.calcularCobro(100000, "tarjeta"));
+  assert.equal(tarjeta.neto, 81234);
+  assert.equal(rows("gastos").length, 0);
+});
+
+test("abono inválido (monto 0, decimal o fecha mala): se rechaza sin insertar nada", async () => {
+  const { call, rows, vehiculoId } = await setup();
+  const cobro = { medio: "efectivo", monto: 50000 };
+  for (const abono of [
+    { medio: "transferencia", monto: 0, fecha: "2026-11-01" },
+    { medio: "tarjeta", monto: 1000.5, fecha: "2026-11-01" },
+  ]) {
+    await assert.rejects(call(arriendos.create, base(vehiculoId, { cobro, abono })), /entero en CLP mayor a 0/);
+  }
+  for (const fecha of ["", "2026-13-01", "2026-02-31", "01-11-2026"]) {
+    await assert.rejects(
+      call(arriendos.create, base(vehiculoId, { cobro, abono: { medio: "transferencia", monto: 1000, fecha } })),
+      /Fecha inválida/,
+    );
+  }
+  assert.equal(rows("arriendos").length, 0);
+  assert.equal(rows("cobros").length, 0);
+  assert.equal(rows("gastos").length, 0);
+  assert.equal(rows("pagos").length, 0);
+});
+
+test("arriendos.list devuelve el abono y el pago con fecha, esAbono y conFactura", async () => {
+  const { call, vehiculoId } = await setup();
+  const id = await call(arriendos.create, base(vehiculoId, {
+    cobro: { medio: "tarjeta", monto: 50000 },
+    abono: { medio: "transferencia", monto: 119000, fecha: "2026-11-05", conFactura: true },
+  }));
+  const a = (await call(arriendos.list, {})).find((x) => x._id === id);
+  const strip = ({ _id, ...c }) => c;
+  const abono = a.cobros.find((c) => c.esAbono);
+  const pago = a.cobros.find((c) => !c.esAbono);
+  assert.equal(a.cobros.length, 2);
+  assert.deepEqual(strip(abono), {
+    fecha: "2026-11-05", medio: "transferencia", esAbono: true, conFactura: true,
+    monto: 119000, iva: 19000, transbank: 0, neto: 100000, transferido: false,
+  });
+  assert.equal(pago.fecha, "2026-11-10");
+  assert.equal(pago.medio, "tarjeta");
+  assert.equal(pago.esAbono, false);
+  assert.equal(pago.conFactura, false);
+});
+
+test("cobros.create: abono en un arriendo ya registrado; abono con factura como medio se rechaza", async () => {
+  const { call, rows, vehiculoId } = await setup();
+  const id = await call(arriendos.create, base(vehiculoId, { cobro: { medio: "efectivo", monto: 20000 } }));
+  await assert.rejects(
+    call(cobros.create, { vehiculoId, arriendoId: id, fecha: "2026-11-03", medio: "factura", esAbono: true, monto: 10000 }),
+    /Transbank o por transferencia/,
+  );
+  await assert.rejects(
+    call(cobros.create, { vehiculoId, arriendoId: id, fecha: "2026-11-31", medio: "transferencia", esAbono: true, monto: 10000 }),
+    /Fecha inválida/,
+  );
+  assert.equal(rows("cobros").length, 0);
+  const cobroId = await call(cobros.create, {
+    vehiculoId, arriendoId: id, fecha: "2026-11-03", medio: "transferencia", esAbono: true, monto: 30000, descripcion: "Pérez",
+  });
+  const c = rows("cobros")[0];
+  assert.equal(c._id, cobroId);
+  assert.deepEqual([c.esAbono, c.conFactura, c.fecha, c.mes, c.neto], [true, false, "2026-11-03", "2026-11", 30000]);
+  const [l] = await call(cobros.list, {});
+  assert.equal(l.esAbono, true);
+  assert.equal(l.medio, "transferencia");
+  const a = (await call(arriendos.list, {})).find((x) => x._id === id);
+  assert.equal(a.cobros.length, 1);
+  assert.equal(a.efectivoCliente, 20000);
+});
+
+test("eliminar el arriendo borra el abono sin transferir", async () => {
+  const { call, rows, vehiculoId } = await setup();
+  const id = await call(arriendos.create, base(vehiculoId, { abono: { medio: "transferencia", monto: 100000, fecha: "2026-11-01" } }));
+  assert.equal(rows("cobros").length, 1);
+  await call(arriendos.remove, { id });
+  assert.equal(rows("cobros").length, 0);
+  assert.equal(rows("arriendos").length, 0);
 });

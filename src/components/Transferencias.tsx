@@ -5,13 +5,14 @@ import type { Id } from '../../convex/_generated/dataModel'
 import { clp, errMsg, fechaCorta } from '../lib/format'
 import { useToast } from '../lib/toast'
 import { useConfirm } from '../lib/confirm'
-import { MEDIO_LABEL } from '../lib/cobro'
+import { medioLabel } from '../lib/cobro'
 import { ItemCard, ItemMeta, ItemStats } from './ItemCard'
 import { Card, Loading, Patente } from './Ui'
 
 /**
- * Pagos de clientes que entraron a la empresa (tarjeta o con factura) por autos de
- * otros dueños: muestra cuánto transferir a cada uno, ya descontado IVA y Transbank.
+ * Pagos de clientes que entraron a la empresa (tarjeta, factura o transferencia,
+ * incluidos los abonos) por autos de otros dueños: muestra cuánto transferir a cada
+ * uno, ya descontado IVA (si corresponde) y Transbank.
  * No se muestra si no hay nada pendiente.
  * Los cobros se registran en Arriendos (al registrar el arriendo o con "+ Cobro").
  */
@@ -136,7 +137,8 @@ export function Transferencias({ mes, periodo }: { mes: string; periodo: string 
               <div className="item-title-stack">
                 <Patente p={c.patente} />
                 <span className="item-subtitle">
-                  {c.dueno} · {MEDIO_LABEL[c.medio]}
+                  {c.dueno} · {c.esAbono && 'Abono · '}
+                  {medioLabel(c)}
                 </span>
               </div>
             }
@@ -163,7 +165,7 @@ export function Transferencias({ mes, periodo }: { mes: string; periodo: string 
             <ItemStats
               items={[
                 { label: 'Cobrado', value: clp(c.monto) },
-                { label: 'IVA', value: '−' + clp(c.iva) },
+                ...(c.iva > 0 ? [{ label: 'IVA', value: '−' + clp(c.iva) }] : []),
                 ...(c.transbank > 0 ? [{ label: 'Transbank', value: '−' + clp(c.transbank) }] : []),
                 { label: 'A transferir', value: clp(c.neto), className: 'strong' },
               ]}
