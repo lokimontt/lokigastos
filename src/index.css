@@ -9,6 +9,8 @@ button{cursor:pointer;touch-action:manipulation}
 /* Layout: nav inferior (64px) + FAB (72px) + safe-area */
 .wrap{max-width:960px;margin:0 auto;padding:0.5rem 0.75rem calc(150px + env(safe-area-inset-bottom))}
 @media(min-width:720px){.wrap{padding:1rem 1rem 6rem}}
+/* Escritorio: ancho suficiente para que las tablas calcen sin scroll horizontal */
+@media(min-width:1100px){.wrap{max-width:1400px}}
 
 /* Top bar compacta */
 .topbar{display:flex;justify-content:space-between;align-items:center;margin-bottom:0.75rem;gap:8px;min-height:44px}
@@ -144,7 +146,8 @@ input[type=checkbox]{width:auto;min-height:0;margin:0 6px 0 0;vertical-align:mid
 table{width:100%;border-collapse:collapse;font-size:13px}
 th{text-align:left;padding:8px 10px;border-bottom:0.5px solid #e0e0e0;color:#888;font-weight:500;white-space:nowrap}
 td{padding:8px 10px;border-bottom:0.5px solid #e0e0e0;vertical-align:middle;white-space:nowrap}
-td.wrap-text{white-space:normal;min-width:120px}
+td.wrap-text{white-space:normal;min-width:90px}
+@media(min-width:1100px){th,td{padding:8px 7px}}
 tr:last-child td{border-bottom:0}
 tfoot td{font-weight:600;background:#fafaf8}
 .num{text-align:right;font-variant-numeric:tabular-nums}
@@ -152,7 +155,7 @@ tfoot td{font-weight:600;background:#fafaf8}
 .green{color:#0F6E56}
 .amber{color:#854F0B}
 .strong{font-weight:600}
-.actions-cell{display:flex;gap:6px;justify-content:flex-end}
+.actions-cell{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end}
 
 /* Badges */
 .badge{display:inline-block;padding:3px 9px;border-radius:8px;font-size:11px;font-weight:500;white-space:nowrap;line-height:1.3}

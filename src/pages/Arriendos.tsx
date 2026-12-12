@@ -241,7 +241,7 @@ export function Arriendos({ onAgregarGasto }: Props) {
                   <th className="num">Días</th>
                   <th>Cliente</th>
                   <th className="num">Comisión</th>
-                  <th className="num">Gastos entrega</th>
+                  <th className="num">Gastos</th>
                   <th className="num">Total</th>
                   <th>Estado</th>
                   <th></th>
