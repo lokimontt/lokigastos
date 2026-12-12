@@ -328,7 +328,7 @@ export const previsualizarPago = query({
     ),
   }),
   handler: async (ctx, { pin, vehiculoIds, mes }) => {
-    requirePin(pin);
+    requirePin(pin, "gastos");
     const plan = await planPago(ctx, vehiculoIds, mes);
     return {
       bruto: plan.reduce((s, p) => s + p.bruto, 0),
@@ -357,7 +357,7 @@ export const pagarPendiente = mutation({
     monto: v.number(),
   }),
   handler: async (ctx, { pin, vehiculoIds, mes }) => {
-    requirePin(pin);
+    requirePin(pin, "gastos");
     const plan = await planPago(ctx, vehiculoIds, mes);
     const fecha = hoyChile();
     let arriendos = 0;
@@ -401,7 +401,7 @@ export const abonar = mutation({
   },
   returns: v.object({ cubierto: v.number(), saldo: v.number() }),
   handler: async (ctx, args) => {
-    requirePin(args.pin);
+    requirePin(args.pin, "gastos");
     const persona = args.persona.trim();
     if (!persona) throw new Error("Falta la persona");
     validarMontoPositivo(args.monto);
@@ -428,7 +428,7 @@ export const entregarEfectivo = mutation({
   args: { pin: v.string(), persona: v.string(), duenoId: v.id("duenos") },
   returns: v.number(),
   handler: async (ctx, { pin, persona, duenoId }) => {
-    requirePin(pin);
+    requirePin(pin, "gastos");
     const p = (await cargarPendientes(ctx, persona)).get(persona);
     const vehiculos = await ctx.db
       .query("vehiculos")
@@ -478,7 +478,7 @@ export const historial = query({
     }),
   ),
   handler: async (ctx, { pin, mes }) => {
-    requirePin(pin);
+    requirePin(pin, "gastos");
     const rows =
       mes !== undefined
         ? await ctx.db
@@ -515,7 +515,7 @@ export const deshacer = mutation({
   args: { pin: v.string(), id: v.id("pagos") },
   returns: v.null(),
   handler: async (ctx, { pin, id }) => {
-    requirePin(pin);
+    requirePin(pin, "gastos");
     const p = await ctx.db.get("pagos", id);
     if (!p) throw new Error("Pago no encontrado");
     if (p.tipo === "abono" && (p.aplicado ?? 0) > 0) {

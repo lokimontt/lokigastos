@@ -1,4 +1,6 @@
 import { createContext, useCallback, useContext, useMemo, useState, createElement, type ReactNode } from 'react'
+import type { FunctionReturnType } from 'convex/server'
+import type { api } from '../../convex/_generated/api'
 
 export const PIN_STORAGE_KEY = 'loki_pin'
 
@@ -49,4 +51,17 @@ export function PinProvider({ children }: { children: ReactNode }) {
 
 export function usePin(): PinContextValue {
   return useContext(PinContext)
+}
+
+/** Usuario de la sesión actual (según su PIN): nombre y rol. */
+export type Sesion = NonNullable<FunctionReturnType<typeof api.auth.sesion>>
+export type Rol = Sesion['rol']
+
+export const SesionContext = createContext<Sesion | null>(null)
+
+/** Sesión del usuario. Solo dentro de la app ya autenticada (después de Gate). */
+export function useSesion(): Sesion {
+  const sesion = useContext(SesionContext)
+  if (!sesion) throw new Error('useSesion fuera de una sesión')
+  return sesion
 }

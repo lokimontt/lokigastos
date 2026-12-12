@@ -19,7 +19,7 @@ export const list = query({
     vehiculoId: v.optional(v.id("vehiculos")),
   },
   handler: async (ctx, args) => {
-    requirePin(args.pin);
+    requirePin(args.pin, "gastos");
     let arriendos: Doc<"arriendos">[];
     if (args.vehiculoId !== undefined) {
       const vehiculoId = args.vehiculoId;
@@ -91,7 +91,7 @@ export const create = mutation({
   },
   returns: v.id("arriendos"),
   handler: async (ctx, args) => {
-    requirePin(args.pin);
+    requirePin(args.pin, "gastos");
     await getVehiculoOrThrow(ctx, args.vehiculoId);
     const { tarifaDia } = await getTarifas(ctx);
     const dias = calcularDias(args.inicio, args.termino);
@@ -127,7 +127,7 @@ export const update = mutation({
   },
   returns: v.null(),
   handler: async (ctx, { pin, id, ...campos }) => {
-    requirePin(pin);
+    requirePin(pin, "gastos");
     const arriendo = await ctx.db.get("arriendos", id);
     if (!arriendo) throw new Error("Arriendo no encontrado");
 
@@ -195,7 +195,7 @@ export const remove = mutation({
   args: { pin: v.string(), id: v.id("arriendos") },
   returns: v.null(),
   handler: async (ctx, { pin, id }) => {
-    requirePin(pin);
+    requirePin(pin, "gastos");
     const arriendo = await ctx.db.get("arriendos", id);
     if (!arriendo) throw new Error("Arriendo no encontrado");
     // Los gastos ligados se desligan (no se eliminan)

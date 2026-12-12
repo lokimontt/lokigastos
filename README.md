@@ -30,11 +30,30 @@ npm run dev      # en otra
 `.env.local` lo genera `npx convex dev` (no se versiona).
 
 ## Acceso
-La app pide un **PIN compartido**. Se define con la variable `APP_PIN` del deployment de Convex:
+La app pide un **PIN de 4 dígitos** y según el PIN muestra una versión distinta:
+
+| Rol | Quién | Ve |
+|---|---|---|
+| `admin` | PIN de `APP_PIN` | Todo (Resumen, Arriendos, Gastos, Taller, Vehículos, Dueños) |
+| `gastos` | p. ej. Viviana | Todo menos Taller |
+| `taller` | p. ej. Emilio | Solo Taller (mantenciones y vencimientos) |
+
+Los permisos se validan en el backend (cada función llama a `requirePin(pin, ...roles)` en `convex/lib.ts`), no solo ocultando pestañas.
+
+El PIN de administrador se define con `APP_PIN`:
 ```bash
 npx convex env set APP_PIN 1234          # dev
 npx convex env set APP_PIN 1234 --prod   # producción
 ```
+
+Los demás usuarios van en `APP_USERS`, un JSON con nombre, rol (`gastos` o `taller`) y PIN:
+```bash
+npx convex env set APP_USERS '[{"nombre":"Viviana","rol":"gastos","pin":"1111"},{"nombre":"Emilio","rol":"taller","pin":"2222"}]'          # dev
+npx convex env set APP_USERS '[{"nombre":"Viviana","rol":"gastos","pin":"1111"},{"nombre":"Emilio","rol":"taller","pin":"2222"}]' --prod   # producción
+```
+- **Cambiar el PIN de alguien** (o agregar/quitar un usuario) = volver a fijar `APP_USERS` con la lista completa actualizada. Quien siga con el PIN antiguo vuelve a la pantalla de ingreso.
+- Si `APP_USERS` falta o no es JSON válido, solo funciona el PIN de administrador. Se ignoran las entradas con PIN vacío, con un rol distinto de `gastos`/`taller`, con el mismo PIN que `APP_PIN` o con un PIN repetido (gana la primera).
+- El nombre se muestra arriba, junto a la fecha.
 
 ## Producción
 - Backend: `npx convex deploy` (deployment prod `enchanted-snail-101`) sube las funciones.

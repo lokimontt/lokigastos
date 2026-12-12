@@ -35,7 +35,7 @@ export const list = query({
     transferido: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
-    requirePin(args.pin);
+    requirePin(args.pin, "gastos");
     const { mes, transferido } = args;
     let cobros: Doc<"cobros">[];
     if (transferido === false) {
@@ -81,7 +81,7 @@ export const create = mutation({
   },
   returns: v.id("cobros"),
   handler: async (ctx, args) => {
-    requirePin(args.pin);
+    requirePin(args.pin, "gastos");
     await getVehiculoOrThrow(ctx, args.vehiculoId);
     if (!Number.isInteger(args.monto) || args.monto <= 0) {
       throw new Error("El monto debe ser un entero en CLP mayor a 0");
@@ -103,7 +103,7 @@ export const setTransferido = mutation({
   args: { pin: v.string(), id: v.id("cobros"), transferido: v.boolean() },
   returns: v.null(),
   handler: async (ctx, { pin, id, transferido }) => {
-    requirePin(pin);
+    requirePin(pin, "gastos");
     const c = await ctx.db.get("cobros", id);
     if (!c) throw new Error("Cobro no encontrado");
     await ctx.db.patch("cobros", id, { transferido });
@@ -115,7 +115,7 @@ export const remove = mutation({
   args: { pin: v.string(), id: v.id("cobros") },
   returns: v.null(),
   handler: async (ctx, { pin, id }) => {
-    requirePin(pin);
+    requirePin(pin, "gastos");
     const c = await ctx.db.get("cobros", id);
     if (!c) throw new Error("Cobro no encontrado");
     await ctx.db.delete("cobros", id);
@@ -132,7 +132,7 @@ export const transferirDueno = mutation({
   },
   returns: v.object({ cobros: v.number(), monto: v.number() }),
   handler: async (ctx, { pin, duenoId, mes }) => {
-    requirePin(pin);
+    requirePin(pin, "gastos");
     if (mes !== undefined && !/^\d{4}-\d{2}$/.test(mes)) throw new Error("Mes inválido");
     const vehiculos = await ctx.db
       .query("vehiculos")
