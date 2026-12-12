@@ -17,19 +17,26 @@ export function etiquetaPagador(clave: string): string {
 }
 
 /**
- * Línea discreta de trazabilidad: "Registró: Ana · Telegram · Pagó: Viviana".
- * `quien` ("Pagó: X") se muestra solo si agrega información (distinto de quien registró).
+ * Línea discreta de trazabilidad, una sola: "Registró: Ana · Pagó: Viviana".
+ * - `quien` ("Pagó: X") se muestra solo si agrega información (distinto de quien
+ *   registró), o siempre con `quienSiempre` (cuando lo normal es que no haya nadie).
+ * - Si lo registró el perfil actual desde la web y no hay nadie más, no se muestra nada.
  */
 export function textoRegistro(opts: {
   registro?: string
   telegram?: boolean
   verbo?: string
   quien?: string
+  /** Perfil actual (quien está usando la app). */
+  perfil?: string | null
+  quienSiempre?: boolean
 }): string | null {
+  const conQuien = Boolean(opts.quien && opts.verbo && (opts.quienSiempre || opts.quien !== opts.registro))
+  if (!conQuien && !opts.telegram && opts.perfil && opts.registro === opts.perfil) return null
   const partes: string[] = []
   if (opts.registro) partes.push(`Registró: ${opts.registro}`)
   if (opts.telegram) partes.push('Telegram')
-  if (opts.quien && opts.verbo && opts.quien !== opts.registro) partes.push(`${opts.verbo}: ${opts.quien}`)
+  if (conQuien) partes.push(`${opts.verbo}: ${opts.quien}`)
   return partes.length > 0 ? partes.join(' · ') : null
 }
 

@@ -5,13 +5,14 @@ import type { Id } from '../../convex/_generated/dataModel'
 import { clp, errMsg, fechaCorta } from '../lib/format'
 import { useToast } from '../lib/toast'
 import { useConfirm } from '../lib/confirm'
-import { MEDIO_LABEL, TASA_TRANSBANK } from '../lib/cobro'
+import { MEDIO_LABEL } from '../lib/cobro'
 import { ItemCard, ItemMeta, ItemStats } from './ItemCard'
-import { Card, Empty, Loading, Patente } from './Ui'
+import { Card, Loading, Patente } from './Ui'
 
 /**
  * Pagos de clientes que entraron a la empresa (tarjeta o con factura) por autos de
  * otros dueños: muestra cuánto transferir a cada uno, ya descontado IVA y Transbank.
+ * No se muestra si no hay nada pendiente.
  * Los cobros se registran en Arriendos (al registrar el arriendo o con "+ Cobro").
  */
 export function Transferencias({ mes, periodo }: { mes: string; periodo: string }) {
@@ -89,105 +90,93 @@ export function Transferencias({ mes, periodo }: { mes: string; periodo: string 
     }
   }
 
+  // Solo aparece cuando hay algo por transferir
+  if (cobros === undefined || cobros.length === 0) return null
+
   return (
     <Card title="Transferir a dueños">
-      {cobros !== undefined && cobros.length > 0 && (
-        <p className="hint" style={{ marginTop: 0 }}>
-          Cobros con tarjeta o factura que entraron a ti: al dueño se le transfiere el monto menos IVA (19%) y, si fue con tarjeta, menos
-          Transbank ({(TASA_TRANSBANK * 100).toLocaleString('es-CL')}%). Se registran en Arriendos, al registrar el arriendo.
-        </p>
-      )}
-      {cobros === undefined ? (
-        <Loading />
-      ) : (
-        <div className="item-list">
-          {cobros.length === 0 && (
-            <Empty icon="💳" hint="Los cobros con tarjeta o factura se registran en Arriendos, al registrar el arriendo.">
-              Nada por transferir
-            </Empty>
-          )}
-          {porDueno.map((g) => (
-            <div key={g.duenoId} className="item item-total">
+      <div className="item-list">
+        {porDueno.map((g) => (
+          <div key={g.duenoId} className="item item-total">
+            <div className="item-title-stack">
+              <span className="item-name">{g.dueno}</span>
+              <span className="item-subtitle">
+                {g.cobros} cobro{g.cobros === 1 ? '' : 's'} · cobrado {clp(g.bruto)}
+              </span>
+            </div>
+            <div className="item-right-stack">
+              <span className="badge badge-amber">Transferir {clp(g.pendiente)}</span>
+              {g.duenoId && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-green"
+                  disabled={ocupado !== null}
+                  aria-busy={ocupado === g.duenoId}
+                  onClick={() => onTransferirDueno(g)}
+                >
+                  {ocupado === g.duenoId && <span className="spinner" aria-hidden="true" />}
+                  Transferido
+                </button>
+              )}
+            </div>
+          </div>
+        ))}
+        {porDueno.length > 1 && (
+          <div className="item item-total">
+            <span>Total por transferir</span>
+            <span className="strong">{clp(totalPendiente)}</span>
+          </div>
+        )}
+
+        {[...cobros, ...(verTransferidos ? (transferidos ?? []) : [])].map((c) => (
+          <ItemCard
+            key={c._id}
+            muted={c.transferido}
+            title={
               <div className="item-title-stack">
-                <span className="item-name">{g.dueno}</span>
+                <Patente p={c.patente} />
                 <span className="item-subtitle">
-                  {g.cobros} cobro{g.cobros === 1 ? '' : 's'} · cobrado {clp(g.bruto)}
+                  {c.dueno} · {MEDIO_LABEL[c.medio]}
                 </span>
               </div>
-              <div className="item-right-stack">
-                <span className="badge badge-amber">Transferir {clp(g.pendiente)}</span>
-                {g.duenoId && (
-                  <button
-                    type="button"
-                    className="btn btn-sm btn-green"
-                    disabled={ocupado !== null}
-                    aria-busy={ocupado === g.duenoId}
-                    onClick={() => onTransferirDueno(g)}
-                  >
-                    {ocupado === g.duenoId && <span className="spinner" aria-hidden="true" />}
-                    Transferido
-                  </button>
-                )}
-              </div>
-            </div>
-          ))}
-          {porDueno.length > 1 && (
-            <div className="item item-total">
-              <span>Total por transferir</span>
-              <span className="strong">{clp(totalPendiente)}</span>
-            </div>
-          )}
-
-          {[...cobros, ...(verTransferidos ? (transferidos ?? []) : [])].map((c) => (
-            <ItemCard
-              key={c._id}
-              muted={c.transferido}
-              title={
-                <div className="item-title-stack">
-                  <Patente p={c.patente} />
-                  <span className="item-subtitle">
-                    {c.dueno} · {MEDIO_LABEL[c.medio]}
-                  </span>
-                </div>
-              }
-              right={
-                c.transferido ? <span className="badge badge-green">Transferido</span> : <span className="badge badge-amber">Pendiente</span>
-              }
-              actions={
-                <>
-                  <button type="button" className={'btn btn-sm' + (c.transferido ? '' : ' btn-green')} onClick={() => onToggle(c._id, !c.transferido)}>
-                    {c.transferido ? 'Desmarcar' : 'Transferido'}
-                  </button>
-                  <button type="button" className="btn btn-sm btn-danger" onClick={() => onEliminar(c._id, c.patente)}>
-                    Eliminar
-                  </button>
-                </>
-              }
-            >
-              <ItemMeta>
-                <span>{fechaCorta(c.fecha)}</span>
-                {c.descripcion && <span>{c.descripcion}</span>}
-                {c.arriendoId && <span>De un arriendo</span>}
-                {c.registradoPor && <span>Registró: {c.registradoPor}</span>}
-              </ItemMeta>
-              <ItemStats
-                items={[
-                  { label: 'Cobrado', value: clp(c.monto) },
-                  { label: 'IVA', value: '−' + clp(c.iva) },
-                  ...(c.transbank > 0 ? [{ label: 'Transbank', value: '−' + clp(c.transbank) }] : []),
-                  { label: 'A transferir', value: clp(c.neto), className: 'strong' },
-                ]}
-              />
-            </ItemCard>
-          ))}
-          {verTransferidos && transferidos === undefined && <Loading rows={1} />}
-          <button type="button" className="btn btn-sm" onClick={() => setVerTransferidos((v) => !v)}>
-            {verTransferidos
-              ? `Ocultar transferidos${transferidos ? ` (${transferidos.length})` : ''}`
-              : 'Ver transferidos'}
-          </button>
-        </div>
-      )}
+            }
+            right={
+              c.transferido ? <span className="badge badge-green">Transferido</span> : <span className="badge badge-amber">Pendiente</span>
+            }
+            actions={
+              <>
+                <button type="button" className={'btn btn-sm' + (c.transferido ? '' : ' btn-green')} onClick={() => onToggle(c._id, !c.transferido)}>
+                  {c.transferido ? 'Desmarcar' : 'Transferido'}
+                </button>
+                <button type="button" className="btn btn-sm btn-danger" onClick={() => onEliminar(c._id, c.patente)}>
+                  Eliminar
+                </button>
+              </>
+            }
+          >
+            <ItemMeta>
+              <span>{fechaCorta(c.fecha)}</span>
+              {c.descripcion && <span>{c.descripcion}</span>}
+              {c.arriendoId && <span>De un arriendo</span>}
+              {c.registradoPor && <span>Registró: {c.registradoPor}</span>}
+            </ItemMeta>
+            <ItemStats
+              items={[
+                { label: 'Cobrado', value: clp(c.monto) },
+                { label: 'IVA', value: '−' + clp(c.iva) },
+                ...(c.transbank > 0 ? [{ label: 'Transbank', value: '−' + clp(c.transbank) }] : []),
+                { label: 'A transferir', value: clp(c.neto), className: 'strong' },
+              ]}
+            />
+          </ItemCard>
+        ))}
+        {verTransferidos && transferidos === undefined && <Loading rows={1} />}
+        <button type="button" className="btn btn-sm" onClick={() => setVerTransferidos((v) => !v)}>
+          {verTransferidos
+            ? `Ocultar transferidos${transferidos ? ` (${transferidos.length})` : ''}`
+            : 'Ver transferidos'}
+        </button>
+      </div>
     </Card>
   )
 }

@@ -687,6 +687,78 @@ test("pagos.pagarPendiente descuenta el crédito de la persona, deja fila de tra
   await assert.rejects(() => pagosMod.pagarPendiente._handler(f.ctx, { pin: PIN, vehiculoIds: [] }), /al menos un vehículo/);
 });
 
+test("pagos.pagarPersona paga todo lo de esa persona en todos los autos, usa su crédito y no toca a las demás", async () => {
+  const f = fixture();
+  const { veh1, veh2, veh3 } = await base(f);
+  await f.db.insert("personas", { nombre: "Ana", activo: true });
+  await f.db.insert("personas", { nombre: "Sin Nada", activo: true });
+  // Viviana: cargos en tres autos y dos meses + abono y efectivo a favor
+  const a1 = await arriendo(f, veh1, "2026-10-02", 20000);
+  const g1 = await gasto(f, veh2, "bencina", 8000, "2026-11-03");
+  const g2 = await gasto(f, veh3, "pasajes", 6000, "2026-11-04");
+  const abono = await f.db.insert("pagos", {
+    fecha: "2026-11-01", mes: "2026-11", persona: "Viviana", tipo: "abono", monto: 3000, aplicado: 0,
+    arriendoIds: [], gastoIds: [], consumos: [],
+  });
+  const ef = await gasto(f, veh2, "efectivo", 4000, "2026-11-05");
+  // Ana: cargos propios que no se deben tocar
+  const aAna = await arriendo(f, veh1, "2026-11-06", 10000, { senderNombre: "Ana" });
+  const gAna = await gasto(f, veh3, "bencina", 5000, "2026-11-07", { senderNombre: "Ana" });
+
+  const prev = await pagosMod.previsualizarPago._handler(f.ctx, { pin: PIN, persona: " Viviana " });
+  assert.deepEqual(prev, {
+    bruto: 34000, creditoUsado: 7000, aTransferir: 27000,
+    porPersona: [{ persona: "Viviana", bruto: 34000, creditoUsado: 7000, aTransferir: 27000 }],
+  });
+  // Mismo monto que muestra Inicio como saldo de la persona
+  const viv = (await pendientes(f)).porPersona.find((p) => p.nombre === "Viviana");
+  assert.equal(viv.saldo, prev.aTransferir);
+
+  const res = await pagosMod.pagarPersona._handler(f.ctx, { pin: PIN, actor: "Caco", persona: "Viviana" });
+  assert.deepEqual(res, { arriendos: 1, gastos: 2, monto: 27000 });
+  assert.equal((await f.db.get("arriendos", a1)).pagado, true);
+  assert.equal((await f.db.get("gastos", g1)).pagado, true);
+  assert.equal((await f.db.get("gastos", g2)).pagado, true);
+  assert.equal((await f.db.get("pagos", abono)).aplicado, 3000);
+  const efDoc = await f.db.get("gastos", ef);
+  assert.equal(efDoc.aplicado, 4000);
+  assert.equal(efDoc.pagado, true);
+  // Ana intacta
+  assert.equal((await f.db.get("arriendos", aAna)).pagado, false);
+  assert.equal((await f.db.get("gastos", gAna)).pagado, false);
+
+  const row = pagosRows(f).find((p) => p.tipo === "transferencia");
+  assert.equal(row.persona, "Viviana");
+  assert.equal(row.monto, 27000);
+  assert.equal(row.registradoPor, "Caco");
+  assert.deepEqual(row.arriendoIds, [a1]);
+  assert.deepEqual(row.gastoIds.sort(), [g1, g2].sort());
+  assert.deepEqual(row.consumos, [
+    { tipo: "pago", id: abono, monto: 3000 },
+    { tipo: "gasto", id: ef, monto: 4000 },
+  ]);
+  const hist = await pagosMod.historial._handler(f.ctx, { pin: PIN });
+  assert.equal(hist.filter((h) => h.tipo === "transferencia").length, 1);
+
+  const r = await pendientes(f);
+  assert.deepEqual(r.porPersona.map((p) => [p.nombre, p.saldo]), [["Ana", 15000]]);
+
+  // Nada pendiente, persona vacía o desconocida: mensajes claros
+  await assert.rejects(() => pagosMod.pagarPersona._handler(f.ctx, { pin: PIN, persona: "Viviana" }), /No hay nada pendiente de pagarle a Viviana/);
+  await assert.rejects(() => pagosMod.pagarPersona._handler(f.ctx, { pin: PIN, persona: "Sin Nada" }), /No hay nada pendiente de pagarle a Sin Nada/);
+  await assert.rejects(() => pagosMod.pagarPersona._handler(f.ctx, { pin: PIN, persona: "  " }), /Elige a quién pagarle/);
+  await assert.rejects(() => pagosMod.pagarPersona._handler(f.ctx, { pin: PIN, persona: "Pedro" }), /No existe la persona "Pedro"/);
+  await assert.rejects(() => pagosMod.previsualizarPago._handler(f.ctx, { pin: PIN, persona: "Pedro" }), /No existe la persona/);
+  await assert.rejects(() => pagosMod.pagarPersona._handler(f.ctx, { pin: "0000", persona: "Ana" }), /PIN incorrecto/);
+  assert.equal(pagosRows(f).filter((p) => p.tipo === "transferencia").length, 1);
+
+  // Deshacer devuelve todo a pendiente, incluido el crédito
+  await pagosMod.deshacer._handler(f.ctx, { pin: PIN, id: row._id });
+  assert.equal((await f.db.get("arriendos", a1)).pagado, false);
+  assert.equal((await f.db.get("pagos", abono)).aplicado, 0);
+  assert.equal((await f.db.get("gastos", ef)).pagado, false);
+});
+
 test("pagos.abonar: el abono paga lo más antiguo que cabe, se usa antes que el efectivo y no se puede deshacer si ya se usó", async () => {
   const f = fixture();
   const { veh1 } = await base(f);

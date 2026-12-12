@@ -3,7 +3,7 @@ import type { FunctionReturnType } from 'convex/server'
 import { usePinMutation, usePinQuery } from '../lib/convexPin'
 import { api } from '../../convex/_generated/api'
 import type { Id } from '../../convex/_generated/dataModel'
-import { calcDias, clp, errMsg, fecha, fechaCorta, hoy, sumarDias } from '../lib/format'
+import { clp, errMsg, fecha, fechaCorta, hoy, sumarDias } from '../lib/format'
 import { useToast } from '../lib/toast'
 import { useIsMobile } from '../lib/useMedia'
 import { MesFilter } from '../components/MesFilter'
@@ -17,7 +17,8 @@ import { PersonaFilter } from '../components/PersonaFilter'
 import { usePin } from '../lib/pin'
 import { opcionesPersonas, personaDe, textoRegistro } from '../lib/personas'
 import { COBRO_VACIO, descripcionEfectivoCliente, leerCobroCliente, MEDIO_LABEL, type CobroClienteValue } from '../lib/cobro'
-import { CobroClienteFields } from '../components/CobroCliente'
+import { CobroClienteFields, RecibioEfectivoField } from '../components/CobroCliente'
+import { MasOpciones } from '../components/MasOpciones'
 
 type ArriendoRow = FunctionReturnType<typeof api.arriendos.list>[number]
 
@@ -64,13 +65,12 @@ export function Arriendos({ onAgregarGasto }: Props) {
   const [abierto, setAbierto] = useState(false)
   const [vehiculoId, setVehiculoId] = useState('')
   const [inicio, setInicio] = useState(hoy())
-  const [termino, setTermino] = useState(hoy())
-  const [cliente, setCliente] = useState('')
+  // Días del arriendo (solo dígitos); el término se calcula: inicio + días
+  const [diasTxt, setDiasTxt] = useState('1')
   const [notas, setNotas] = useState('')
   // Quién hizo la entrega: se le debe la comisión
   const [persona, setPersona] = useState(perfil ?? '')
   const [guardando, setGuardando] = useState(false)
-  const [diasTxt, setDiasTxt] = useState<string | null>(null)
   // Cómo pagó el cliente (al registrar el arriendo)
   const [cobro, setCobro] = useState<CobroClienteValue>(COBRO_VACIO)
   // "+ Cobro" de un arriendo ya registrado
@@ -79,16 +79,16 @@ export function Arriendos({ onAgregarGasto }: Props) {
   const [guardandoCobro, setGuardandoCobro] = useState(false)
 
   const tarifaDia = config?.tarifaDia ?? 5000
-  const dias = calcDias(inicio, termino)
+  // Mismo cálculo que convex/lib.ts (calcularDias): término = inicio + días ⇒ días
+  const dias = parseInt(diasTxt, 10) || 0
+  const termino = inicio && dias >= 1 ? sumarDias(inicio, dias) : ''
   const comision = dias > 0 ? dias * tarifaDia : 0
   const activos = (vehiculos ?? []).filter((v) => v.activo)
   const usarChips = activos.length > 0 && activos.length <= 8
 
   const abrirNuevo = () => {
-    const h = hoy()
-    setInicio(h)
-    setTermino(h)
-    setDiasTxt(null)
+    setInicio(hoy())
+    setDiasTxt('1')
     setPersona(perfil ?? '')
     setCobro(COBRO_VACIO)
     setAbierto(true)
@@ -99,20 +99,7 @@ export function Arriendos({ onAgregarGasto }: Props) {
     setAbierto(false)
   }, [guardando])
 
-  const cambiarInicio = (nuevo: string) => {
-    setInicio(nuevo)
-    setDiasTxt(null)
-    if (!nuevo) return
-    // Mantiene la cantidad de días al mover el inicio
-    setTermino(sumarDias(nuevo, Math.max(1, dias)))
-  }
-
-  const cambiarDias = (txt: string) => {
-    const limpio = txt.replace(/\D/g, '').slice(0, 3)
-    setDiasTxt(limpio)
-    const n = parseInt(limpio, 10)
-    if (inicio && n >= 1) setTermino(sumarDias(inicio, n))
-  }
+  const cambiarDias = (txt: string) => setDiasTxt(txt.replace(/\D/g, '').slice(0, 3))
 
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault()
@@ -121,16 +108,16 @@ export function Arriendos({ onAgregarGasto }: Props) {
       toast('Elige el vehículo', 'error')
       return
     }
-    if (!inicio || !termino) {
-      toast('Completa inicio y término', 'error')
+    if (!inicio) {
+      toast('Ingresa la fecha de inicio', 'error')
       return
     }
-    if (termino < inicio) {
-      toast('El término debe ser igual o posterior al inicio', 'error')
+    if (dias < 1 || !termino) {
+      toast('Ingresa los días del arriendo', 'error')
       return
     }
     if (!persona) {
-      toast('Elige quién hizo la entrega', 'error')
+      toast('Elige quién hizo la entrega (en Más opciones)', 'error')
       return
     }
     const pago = leerCobroCliente(cobro, persona)
@@ -144,7 +131,6 @@ export function Arriendos({ onAgregarGasto }: Props) {
         vehiculoId: vehiculoId as Id<'vehiculos'>,
         inicio,
         termino,
-        cliente: cliente.trim() || undefined,
         notas: notas.trim() || undefined,
         persona,
         cobro: pago ?? undefined,
@@ -153,7 +139,6 @@ export function Arriendos({ onAgregarGasto }: Props) {
         `Arriendo registrado — ${dias} día${dias === 1 ? '' : 's'}, comisión ${clp(comision)}` +
           (pago ? ` · ${MEDIO_LABEL[pago.medio]} ${clp(pago.monto)}` : ''),
       )
-      setCliente('')
       setNotas('')
       setCobro(COBRO_VACIO)
       setAbierto(false)
@@ -174,7 +159,7 @@ export function Arriendos({ onAgregarGasto }: Props) {
   }
 
   const abrirCobro = (a: ArriendoRow) => {
-    setCobroExtra({ ...COBRO_VACIO, medio: 'factura' })
+    setCobroExtra(COBRO_VACIO)
     setCobroDe(a)
   }
 
@@ -242,6 +227,7 @@ export function Arriendos({ onAgregarGasto }: Props) {
       telegram: Boolean(a.telegramUser),
       verbo: 'Entregó',
       quien: personaDe(a),
+      perfil,
     })
   const activasNombres = (personas ?? []).filter((p) => p.activo).map((p) => p.nombre)
 
@@ -333,7 +319,7 @@ export function Arriendos({ onAgregarGasto }: Props) {
                   <th>Inicio</th>
                   <th>Término</th>
                   <th className="num">Días</th>
-                  <th>Cliente</th>
+                  <th>Detalle</th>
                   <th className="num">Comisión</th>
                   <th className="num">Gastos</th>
                   <th className="num">Total</th>
@@ -435,56 +421,27 @@ export function Arriendos({ onAgregarGasto }: Props) {
           <div className="row">
             <div className="field">
               <label htmlFor="arr-inicio">Inicio</label>
-              <input id="arr-inicio" type="date" value={inicio} onChange={(e) => cambiarInicio(e.target.value)} required />
-              <div className="quick-row">
-                <button type="button" className={'chip chip-sm' + (inicio === hoy() ? ' active' : '')} onClick={() => cambiarInicio(hoy())}>
-                  Hoy
-                </button>
-              </div>
+              <input id="arr-inicio" type="date" value={inicio} onChange={(e) => setInicio(e.target.value)} required />
             </div>
             <div className="field">
-              <label htmlFor="arr-termino">Término</label>
-              <input id="arr-termino" type="date" value={termino} min={inicio} onChange={(e) => { setTermino(e.target.value); setDiasTxt(null) }} required />
-              <div className="field-inline">
-                <label htmlFor="arr-dias">Días</label>
-                <input
-                  id="arr-dias"
-                  className="input-dias"
-                  type="text"
-                  inputMode="numeric"
-                  pattern="[0-9]*"
-                  value={diasTxt ?? String(dias)}
-                  onChange={(e) => cambiarDias(e.target.value)}
-                  onFocus={(e) => e.target.select()}
-                  onBlur={() => setDiasTxt(null)}
-                  disabled={!inicio}
-                />
-              </div>
+              <label htmlFor="arr-dias">Días</label>
+              <input
+                id="arr-dias"
+                className="input-dias"
+                type="text"
+                inputMode="numeric"
+                pattern="[0-9]*"
+                autoComplete="off"
+                value={diasTxt}
+                onChange={(e) => cambiarDias(e.target.value)}
+                onFocus={(e) => e.target.select()}
+                required
+              />
             </div>
           </div>
+          {termino && <p className="field-sub" style={{ marginTop: -6, marginBottom: 14 }}>Termina el {fecha(termino)}</p>}
 
-          <div className="field">
-            <label>¿Quién hizo la entrega?</label>
-            {personas === undefined ? (
-              <Loading rows={1} />
-            ) : (
-              <Chips ariaLabel="Quién hizo la entrega" options={opcionesPersonas(activasNombres, persona || null)} value={persona || null} onChange={setPersona} />
-            )}
-            <p className="hint">La comisión se le debe a esta persona.</p>
-          </div>
-
-          <div className="row">
-            <div className="field">
-              <label htmlFor="arr-cliente">Cliente (opcional)</label>
-              <input id="arr-cliente" value={cliente} onChange={(e) => setCliente(e.target.value)} placeholder="Nombre del cliente" />
-            </div>
-            <div className="field">
-              <label htmlFor="arr-notas">Notas (opcional)</label>
-              <input id="arr-notas" value={notas} onChange={(e) => setNotas(e.target.value)} placeholder="Ej: entrega en aeropuerto" />
-            </div>
-          </div>
-
-          <div className="comision-box" role="status" aria-live="polite">
+          <div className="comision-box" role="status" aria-live="polite" style={{ marginBottom: 14 }}>
             <div className="comision-label">Comisión de esta entrega</div>
             <div className="comision-value">{clp(comision)}</div>
             <div className="comision-detalle">
@@ -492,13 +449,30 @@ export function Arriendos({ onAgregarGasto }: Props) {
             </div>
           </div>
 
-          <CobroClienteFields
-            idPrefix="arr-cobro"
-            value={cobro}
-            onChange={setCobro}
-            personas={personas === undefined ? undefined : activasNombres}
-            personaDefault={persona}
-          />
+          <CobroClienteFields idPrefix="arr-cobro" value={cobro} onChange={setCobro} />
+
+          <MasOpciones resumen={persona ? `Entregó ${persona}` : undefined}>
+            <div className="field">
+              <label>¿Quién hizo la entrega?</label>
+              {personas === undefined ? (
+                <Loading rows={1} />
+              ) : (
+                <Chips ariaLabel="Quién hizo la entrega" options={opcionesPersonas(activasNombres, persona || null)} value={persona || null} onChange={setPersona} />
+              )}
+            </div>
+            {cobro.medio === 'efectivo' && (
+              <RecibioEfectivoField
+                value={cobro}
+                onChange={setCobro}
+                personas={personas === undefined ? undefined : activasNombres}
+                personaDefault={persona}
+              />
+            )}
+            <div className="field">
+              <label htmlFor="arr-notas">Notas</label>
+              <input id="arr-notas" value={notas} onChange={(e) => setNotas(e.target.value)} placeholder="Ej: entrega en aeropuerto" />
+            </div>
+          </MasOpciones>
         </form>
       </BottomSheet>
 
@@ -519,14 +493,17 @@ export function Arriendos({ onAgregarGasto }: Props) {
               <Patente p={cobroDe.vehiculo.patente} /> {cobroDe.dueno.nombre} · {fechaCorta(cobroDe.inicio)} → {fechaCorta(cobroDe.termino)}
               {cobroDe.cliente && <> · {cobroDe.cliente}</>}
             </p>
-            <CobroClienteFields
-              idPrefix="cobro-arr"
-              value={cobroExtra}
-              onChange={setCobroExtra}
-              personas={personas === undefined ? undefined : activasNombres}
-              personaDefault={personaDe(cobroDe)}
-              permitirSin={false}
-            />
+            <CobroClienteFields idPrefix="cobro-arr" value={cobroExtra} onChange={setCobroExtra} />
+            {cobroExtra.medio === 'efectivo' && (
+              <MasOpciones resumen={`Recibió ${cobroExtra.recibio || personaDe(cobroDe)}`}>
+                <RecibioEfectivoField
+                  value={cobroExtra}
+                  onChange={setCobroExtra}
+                  personas={personas === undefined ? undefined : activasNombres}
+                  personaDefault={personaDe(cobroDe)}
+                />
+              </MasOpciones>
+            )}
           </form>
         )}
       </BottomSheet>
