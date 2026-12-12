@@ -2,12 +2,14 @@ import { mutation, query } from "./_generated/server";
 import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import {
+  actorDe,
   calcularDias,
   cargarVehiculosConDueno,
   getTarifas,
   getVehiculoOrThrow,
   hoyChile,
   mesDe,
+  pinArgs,
   requirePin,
 } from "./lib";
 import { conciliarPersona, MSG_DESHACER_PRIMERO, pagoQueCerro, personaDe } from "./pagos";
@@ -19,7 +21,7 @@ export const list = query({
     vehiculoId: v.optional(v.id("vehiculos")),
   },
   handler: async (ctx, args) => {
-    requirePin(args.pin, "gastos");
+    requirePin(args.pin);
     let arriendos: Doc<"arriendos">[];
     if (args.vehiculoId !== undefined) {
       const vehiculoId = args.vehiculoId;
@@ -80,21 +82,30 @@ export const list = query({
   },
 });
 
+function normalizarPersona(persona: string): string {
+  const nombre = persona.trim();
+  if (!nombre) throw new Error("Elige quién hizo la entrega");
+  return nombre;
+}
+
 export const create = mutation({
   args: {
-    pin: v.string(),
+    ...pinArgs,
     vehiculoId: v.id("vehiculos"),
     inicio: v.string(),
     termino: v.string(),
     cliente: v.optional(v.string()),
     notas: v.optional(v.string()),
+    // Quién hizo la entrega (se le debe la comisión). Sin valor = Viviana.
+    persona: v.optional(v.string()),
   },
   returns: v.id("arriendos"),
   handler: async (ctx, args) => {
-    requirePin(args.pin, "gastos");
+    requirePin(args.pin);
     await getVehiculoOrThrow(ctx, args.vehiculoId);
     const { tarifaDia } = await getTarifas(ctx);
     const dias = calcularDias(args.inicio, args.termino);
+    const persona = args.persona === undefined ? undefined : normalizarPersona(args.persona);
     const id = await ctx.db.insert("arriendos", {
       vehiculoId: args.vehiculoId,
       inicio: args.inicio,
@@ -107,16 +118,18 @@ export const create = mutation({
       lavado: 0,
       mes: mesDe(args.inicio),
       pagado: false,
+      senderNombre: persona,
+      registradoPor: actorDe(args.actor),
     });
     // Si la persona tiene efectivo/abono a favor, puede quedar pagado al tiro
-    await conciliarPersona(ctx, personaDe({}), hoyChile());
+    await conciliarPersona(ctx, personaDe({ senderNombre: persona }), hoyChile());
     return id;
   },
 });
 
 export const update = mutation({
   args: {
-    pin: v.string(),
+    ...pinArgs,
     id: v.id("arriendos"),
     vehiculoId: v.optional(v.id("vehiculos")),
     inicio: v.optional(v.string()),
@@ -124,12 +137,25 @@ export const update = mutation({
     cliente: v.optional(v.string()),
     notas: v.optional(v.string()),
     pagado: v.optional(v.boolean()),
+    persona: v.optional(v.string()),
   },
   returns: v.null(),
-  handler: async (ctx, { pin, id, ...campos }) => {
-    requirePin(pin, "gastos");
+  handler: async (ctx, { pin, id, persona, ...campos }) => {
+    requirePin(pin);
     const arriendo = await ctx.db.get("arriendos", id);
     if (!arriendo) throw new Error("Arriendo no encontrado");
+
+    const personaActual = personaDe(arriendo);
+    const personaFinal = persona === undefined ? personaActual : normalizarPersona(persona);
+    const cambiaPersona = personaFinal !== personaActual;
+    if (cambiaPersona && arriendo.pagado) {
+      if (await pagoQueCerro(ctx, { tabla: "arriendos", doc: arriendo })) {
+        throw new Error(
+          "Este arriendo ya se pagó desde el historial de pagos: deshaz ese pago en Inicio → Historial de pagos antes de cambiar quién hizo la entrega",
+        );
+      }
+      throw new Error("Este arriendo está marcado como pagado: desmárcalo antes de cambiar quién hizo la entrega");
+    }
 
     const patch: Partial<Omit<Doc<"arriendos">, "_id" | "_creationTime">> = {};
 
@@ -184,18 +210,21 @@ export const update = mutation({
     }
     if (campos.notas !== undefined) patch.notas = campos.notas.trim() || undefined;
     if (campos.pagado !== undefined) patch.pagado = campos.pagado;
+    if (cambiaPersona) patch.senderNombre = personaFinal;
 
     await ctx.db.patch("arriendos", id, patch);
-    await conciliarPersona(ctx, personaDe(arriendo), hoyChile());
+    for (const p of new Set([personaActual, personaFinal])) {
+      await conciliarPersona(ctx, p, hoyChile());
+    }
     return null;
   },
 });
 
 export const remove = mutation({
-  args: { pin: v.string(), id: v.id("arriendos") },
+  args: { ...pinArgs, id: v.id("arriendos") },
   returns: v.null(),
   handler: async (ctx, { pin, id }) => {
-    requirePin(pin, "gastos");
+    requirePin(pin);
     const arriendo = await ctx.db.get("arriendos", id);
     if (!arriendo) throw new Error("Arriendo no encontrado");
     // Los gastos ligados se desligan (no se eliminan)

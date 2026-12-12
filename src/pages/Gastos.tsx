@@ -18,6 +18,9 @@ import { FotoInput } from '../components/FotoInput'
 import { useConfirm } from '../lib/confirm'
 import { ItemCard, ItemMeta } from '../components/ItemCard'
 import { Card, CatBadge, Empty, Loading, PagadoBadge, Patente, TableWrap } from '../components/Ui'
+import { PersonaFilter } from '../components/PersonaFilter'
+import { usePin } from '../lib/pin'
+import { EMPRESA, EMPRESA_LABEL, opcionesPersonas, pagadorClave, textoRegistro } from '../lib/personas'
 
 export type GastoPreset = { vehiculoId: Id<'vehiculos'>; arriendoId: Id<'arriendos'>; key: number }
 
@@ -33,7 +36,9 @@ export function Gastos({ preset }: Props) {
   const toast = useToast()
   const confirm = useConfirm()
   const isMobile = useIsMobile()
+  const { perfil } = usePin()
   const vehiculos = usePinQuery(api.vehiculos.list)
+  const personas = usePinQuery(api.personas.list)
   const crear = usePinMutation(api.gastos.create)
   const actualizar = usePinMutation(api.gastos.update)
   const eliminar = usePinMutation(api.gastos.remove)
@@ -48,6 +53,8 @@ export function Gastos({ preset }: Props) {
   const [monto, setMonto] = useState('')
   const [fechaG, setFechaG] = useState(hoy())
   const [descripcion, setDescripcion] = useState('')
+  // Quién lo pagó: nombre de la persona (se le debe) o EMPRESA (sin deuda)
+  const [pagadorSel, setPagadorSel] = useState(perfil ?? '')
   const [foto, setFoto] = useState<{ blob: Blob; url: string } | null>(null)
   const [procesandoFoto, setProcesandoFoto] = useState(false)
   const [guardando, setGuardando] = useState<false | 'foto' | 'datos'>(false)
@@ -63,6 +70,7 @@ export function Gastos({ preset }: Props) {
     setArriendoId(preset.arriendoId)
     setCategoria('pasajes')
     setFechaG(hoy())
+    setPagadorSel(perfil ?? '')
     setAbierto(true)
   }
 
@@ -89,6 +97,7 @@ export function Gastos({ preset }: Props) {
 
   const abrirNuevo = () => {
     setFechaG(hoy())
+    setPagadorSel(perfil ?? '')
     setAbierto(true)
   }
 
@@ -113,6 +122,11 @@ export function Gastos({ preset }: Props) {
       toast(categoria === 'comision' ? 'Ingresa la fecha del arriendo' : 'Ingresa la fecha', 'error')
       return
     }
+    if (!pagadorSel || (categoria === 'efectivo' && pagadorSel === EMPRESA)) {
+      toast(categoria === 'efectivo' ? 'Elige quién recibió el efectivo' : 'Elige quién lo pagó', 'error')
+      return
+    }
+    const porEmpresa = pagadorSel === EMPRESA
     let fotoId: Id<'_storage'> | undefined
     try {
       if (foto) {
@@ -129,8 +143,9 @@ export function Gastos({ preset }: Props) {
         fecha: fechaG,
         descripcion: descripcion.trim() || undefined,
         fotoId,
+        pagador: porEmpresa ? null : pagadorSel,
       })
-      toast('Gasto registrado — ' + clp(montoNum))
+      toast((porEmpresa ? 'Gasto registrado, pagado por la empresa — ' : 'Gasto registrado — ') + clp(montoNum))
       setMonto('')
       setDescripcion('')
       limpiarFoto()
@@ -150,6 +165,8 @@ export function Gastos({ preset }: Props) {
   const inicioArriendo = (id: string) => (arriendosVehiculo ?? []).find((a) => a._id === id)?.inicio
   const elegirCategoria = (c: Categoria) => {
     setCategoria(c)
+    // El efectivo siempre lo recibe una persona
+    if (c === 'efectivo' && pagadorSel === EMPRESA) setPagadorSel(perfil ?? '')
     if (c === 'comision' && categoria !== 'comision') setFechaG(inicioArriendo(arriendoId) ?? '')
     if (c !== 'comision' && categoria === 'comision' && !fechaG) setFechaG(hoy())
   }
@@ -163,11 +180,13 @@ export function Gastos({ preset }: Props) {
   const [mes, setMes] = useState('')
   const [fVehiculo, setFVehiculo] = useState('')
   const [fCategoria, setFCategoria] = useState('')
-  const gastos = usePinQuery(api.gastos.list, {
+  const [fPersona, setFPersona] = useState('')
+  const gastosCargados = usePinQuery(api.gastos.list, {
     mes: mes || undefined,
     vehiculoId: fVehiculo ? (fVehiculo as Id<'vehiculos'>) : undefined,
     categoria: fCategoria ? (fCategoria as Categoria) : undefined,
   })
+  const gastos = gastosCargados?.filter((g) => !fPersona || pagadorClave(g) === fPersona)
   const [fotoAbierta, setFotoAbierta] = useState<string | null>(null)
 
   const togglePagado = async (id: Id<'gastos'>, pagado: boolean) => {
@@ -197,7 +216,9 @@ export function Gastos({ preset }: Props) {
 
   // El efectivo se aplica solo (Inicio): aquí únicamente se puede reabrir uno
   // descontado con el sistema anterior (sin "aplicado").
-  const botonPagado = (g: { _id: Id<'gastos'>; pagado: boolean; categoria: string; aplicado?: number }) => {
+  // Lo pagado por la empresa no se le debe a nadie: no hay nada que marcar.
+  const botonPagado = (g: { _id: Id<'gastos'>; pagado: boolean; categoria: string; aplicado?: number; pagadoPorEmpresa?: boolean }) => {
+    if (g.pagadoPorEmpresa) return null
     if (g.categoria === 'efectivo' && (!g.pagado || (g.aplicado ?? 0) > 0)) return null
     return (
       <button type="button" className={'btn btn-sm' + (g.pagado ? '' : ' btn-green')} onClick={() => togglePagado(g._id, !g.pagado)}>
@@ -209,7 +230,27 @@ export function Gastos({ preset }: Props) {
   const totalLista = (gastos ?? []).reduce((s, g) => s + (g.categoria === 'efectivo' ? -g.monto : g.monto), 0)
   const activos = (vehiculos ?? []).filter((v) => v.activo)
   const usarChipsVehiculo = activos.length > 0 && activos.length <= 8
-  const hayFiltro = Boolean(mes || fVehiculo || fCategoria)
+  const hayFiltro = Boolean(mes || fVehiculo || fCategoria || fPersona)
+  const activasNombres = (personas ?? []).filter((p) => p.activo).map((p) => p.nombre)
+  const opcionesPagador = [
+    ...opcionesPersonas(activasNombres, pagadorSel || null),
+    ...(esEfectivo ? [] : [{ value: EMPRESA, label: EMPRESA_LABEL }]),
+  ]
+
+  type GastoRow = NonNullable<typeof gastos>[number]
+  const registro = (g: GastoRow) =>
+    textoRegistro({
+      registro: g.registradoPor ?? g.senderNombre,
+      telegram: Boolean(g.telegramUser),
+      verbo: g.categoria === 'efectivo' ? 'Recibió' : 'Pagó',
+      quien: g.pagadoPorEmpresa ? 'empresa/dueño' : (g.senderNombre?.trim() || 'Viviana'),
+    })
+  const estado = (g: GastoRow) =>
+    g.pagadoPorEmpresa ? (
+      <span className="badge badge-gray">Pagado por empresa</span>
+    ) : (
+      <PagadoBadge pagado={g.pagado} efectivo={g.categoria === 'efectivo'} monto={g.monto} aplicado={g.aplicado} />
+    )
 
   const labelGuardar = guardando === 'foto' ? 'Subiendo foto…' : guardando === 'datos' ? 'Guardando…' : 'Guardar gasto'
 
@@ -245,6 +286,7 @@ export function Gastos({ preset }: Props) {
               ))}
             </select>
           </div>
+          <PersonaFilter claves={(gastosCargados ?? []).map(pagadorClave)} value={fPersona} onChange={setFPersona} />
         </div>
         {gastos === undefined ? (
           <Loading />
@@ -266,7 +308,7 @@ export function Gastos({ preset }: Props) {
                     <CatBadge c={g.categoria} />
                   </div>
                 }
-                right={<PagadoBadge pagado={g.pagado} efectivo={g.categoria === 'efectivo'} monto={g.monto} aplicado={g.aplicado} />}
+                right={estado(g)}
                 actions={
                   <>
                     {botonPagado(g)}
@@ -284,8 +326,8 @@ export function Gastos({ preset }: Props) {
                       <span>{g.dueno.nombre}</span>
                       {g.arriendoId && <span className="badge badge-teal">Entrega</span>}
                     </ItemMeta>
-                    {g.senderNombre && <div className="item-desc">Registrado por {g.senderNombre} · Telegram</div>}
                     {g.descripcion && <div className="item-desc">{g.descripcion}</div>}
+                    {registro(g) && <div className="registro">{registro(g)}</div>}
                   </div>
                   {g.fotoUrl && (
                     <button type="button" className="thumb-btn" onClick={() => setFotoAbierta(g.fotoUrl)} aria-label="Ver foto del comprobante">
@@ -328,7 +370,10 @@ export function Gastos({ preset }: Props) {
                       {g.categoria === 'efectivo' ? '−' : ''}
                       {clp(g.monto)}
                     </td>
-                    <td className="wrap-text muted">{g.descripcion || '—'}{g.senderNombre && <div>Registrado por {g.senderNombre} · Telegram</div>}</td>
+                    <td className="wrap-text muted">
+                      {g.descripcion || '—'}
+                      {registro(g) && <div className="registro">{registro(g)}</div>}
+                    </td>
                     <td>{g.arriendoId ? <span className="badge badge-teal">Sí</span> : <span className="muted">—</span>}</td>
                     <td>
                       {g.fotoUrl ? (
@@ -339,9 +384,7 @@ export function Gastos({ preset }: Props) {
                         <span className="muted">—</span>
                       )}
                     </td>
-                    <td>
-                      <PagadoBadge pagado={g.pagado} efectivo={g.categoria === 'efectivo'} monto={g.monto} aplicado={g.aplicado} />
-                    </td>
+                    <td>{estado(g)}</td>
                     <td>
                       <div className="actions-cell">
                         {botonPagado(g)}
@@ -440,6 +483,25 @@ export function Gastos({ preset }: Props) {
               </p>
             ) : (
               <p className="hint">Cambios de aceite y mantenciones se registran en Taller, con el kilometraje.</p>
+            )}
+          </div>
+
+          <div className="field">
+            <label>{esEfectivo ? '¿Quién recibió el efectivo?' : '¿Quién lo pagó?'}</label>
+            {personas === undefined ? (
+              <Loading rows={1} />
+            ) : (
+              <Chips
+                ariaLabel={esEfectivo ? 'Quién recibió el efectivo' : 'Quién lo pagó'}
+                options={opcionesPagador}
+                value={pagadorSel || null}
+                onChange={setPagadorSel}
+              />
+            )}
+            {pagadorSel === EMPRESA ? (
+              <p className="hint">Lo pagó la empresa o el dueño: queda pagado y no se le debe a nadie.</p>
+            ) : (
+              !esEfectivo && pagadorSel && <p className="hint">Se le debe a {pagadorSel} hasta que se le pague.</p>
             )}
           </div>
 

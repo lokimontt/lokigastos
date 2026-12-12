@@ -3,9 +3,11 @@ import { v } from "convex/values";
 import type { Doc } from "./_generated/dataModel";
 import { tipoVencimiento } from "./schema";
 import {
+  actorDe,
   cargarVehiculosConDueno,
   getVehiculoOrThrow,
   parseFechaUTC,
+  pinArgs,
   requirePin,
 } from "./lib";
 
@@ -60,6 +62,7 @@ const vencimientoEnriquecidoValidator = v.object({
   avisarDiasAntes: v.number(),
   completado: v.boolean(),
   notas: v.optional(v.string()),
+  registradoPor: v.optional(v.string()),
   vehiculo: vehiculoDocValidator,
   dueno: duenoDocValidator,
   diasRestantes: v.number(),
@@ -114,7 +117,7 @@ export const list = query({
   },
   returns: v.array(vencimientoEnriquecidoValidator),
   handler: async (ctx, args) => {
-    requirePin(args.pin, "taller");
+    requirePin(args.pin);
     parseFechaUTC(args.hoy);
 
     let rows: Doc<"vencimientos">[];
@@ -192,8 +195,7 @@ export const alertasResumen = query({
     urgentes: v.array(alertaUrgenteValidator),
   }),
   handler: async (ctx, args) => {
-    // Banner de Inicio (gastos) y badge de Taller: lo leen todos los roles.
-    requirePin(args.pin, "gastos", "taller");
+    requirePin(args.pin);
     parseFechaUTC(args.hoy);
 
     const pendientes = await ctx.db
@@ -268,7 +270,7 @@ export const alertasResumen = query({
 
 export const create = mutation({
   args: {
-    pin: v.string(),
+    ...pinArgs,
     vehiculoId: v.id("vehiculos"),
     tipo: tipoVencimiento,
     titulo: v.optional(v.string()),
@@ -278,7 +280,7 @@ export const create = mutation({
   },
   returns: v.id("vencimientos"),
   handler: async (ctx, args) => {
-    requirePin(args.pin, "taller");
+    requirePin(args.pin);
     await getVehiculoOrThrow(ctx, args.vehiculoId);
     parseFechaUTC(args.fechaVencimiento);
 
@@ -298,13 +300,14 @@ export const create = mutation({
       avisarDiasAntes,
       completado: false,
       notas: args.notas?.trim() || undefined,
+      registradoPor: actorDe(args.actor),
     });
   },
 });
 
 export const update = mutation({
   args: {
-    pin: v.string(),
+    ...pinArgs,
     id: v.id("vencimientos"),
     vehiculoId: v.optional(v.id("vehiculos")),
     tipo: v.optional(tipoVencimiento),
@@ -316,7 +319,7 @@ export const update = mutation({
   },
   returns: v.null(),
   handler: async (ctx, { pin, id, ...campos }) => {
-    requirePin(pin, "taller");
+    requirePin(pin);
     const actual = await ctx.db.get("vencimientos", id);
     if (!actual) throw new Error("Vencimiento no encontrado");
 
@@ -364,14 +367,14 @@ export const update = mutation({
 
 export const renovar = mutation({
   args: {
-    pin: v.string(),
+    ...pinArgs,
     id: v.id("vencimientos"),
     nuevaFechaVencimiento: v.string(),
     notas: v.optional(v.string()),
   },
   returns: v.id("vencimientos"),
-  handler: async (ctx, { pin, id, nuevaFechaVencimiento, notas }) => {
-    requirePin(pin, "taller");
+  handler: async (ctx, { pin, actor, id, nuevaFechaVencimiento, notas }) => {
+    requirePin(pin);
     const prev = await ctx.db.get("vencimientos", id);
     if (!prev) throw new Error("Vencimiento no encontrado");
     await getVehiculoOrThrow(ctx, prev.vehiculoId);
@@ -387,15 +390,16 @@ export const renovar = mutation({
       avisarDiasAntes: prev.avisarDiasAntes,
       completado: false,
       notas: notas?.trim() || prev.notas,
+      registradoPor: actorDe(actor),
     });
   },
 });
 
 export const remove = mutation({
-  args: { pin: v.string(), id: v.id("vencimientos") },
+  args: { ...pinArgs, id: v.id("vencimientos") },
   returns: v.null(),
   handler: async (ctx, { pin, id }) => {
-    requirePin(pin, "taller");
+    requirePin(pin);
     const actual = await ctx.db.get("vencimientos", id);
     if (!actual) throw new Error("Vencimiento no encontrado");
     await ctx.db.delete("vencimientos", id);

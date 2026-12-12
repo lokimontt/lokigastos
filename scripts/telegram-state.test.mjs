@@ -265,6 +265,10 @@ test("cambio de neumáticos se guarda en Taller y en Gastos con la misma boleta"
   assert.equal(gasto.categoria, "mantencion");
   assert.equal(gasto.monto, 180000);
   assert.equal(gasto.fotoId, "boleta-1");
+  // Quedan ligados (Taller mantiene el gasto mientras esté abierto) y con quién lo registró
+  assert.equal(mant.gastoId, gasto._id);
+  assert.equal(mant.registradoPor, gasto.senderNombre);
+  assert.equal(gasto.registradoPor, gasto.senderNombre);
   assert.deepEqual(f.deletedPhotos, []);
   assert.equal(f.table("telegramDrafts").size, 0);
 });

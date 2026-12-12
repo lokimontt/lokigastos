@@ -13,6 +13,12 @@ Control de gastos y comisiones de Viviana por cada vehículo de arriendo (cada v
 - **Pagar** (por vehículo o "Pagar todo"): cierra lo pendiente y transfiere lo que falta después de descontar el abono/efectivo a favor de la persona.
 - **Inicio** muestra solo lo pendiente. Todo pago queda en **Historial de pagos**, desde donde se puede deshacer. Un efectivo ya usado no se puede borrar ni rebajar: primero se deshace el pago que lo usó.
 - Tras desplegar estos cambios, correr una vez `npx convex run pagos:conciliarTodo --prod` para aplicar el efectivo pendiente que ya existía.
+- **Quién pagó** (al registrar un gasto o un trabajo de Taller con costo): depende del caso.
+  - Una **persona** ⇒ se le debe a ella hasta que se le pague (entra a Inicio y a la conciliación con su efectivo/abonos). En Gastos el valor por defecto es quien está usando la app.
+  - **Empresa / dueño** ⇒ queda pagado desde el inicio y no se le debe a nadie; igual cuenta como gasto del auto en la liquidación por dueño. En Taller es el valor por defecto.
+  - Un trabajo de Taller pagado por una persona crea además un gasto ligado (categoría cambio de aceite / mantención) que Taller mantiene al día mientras no se pague. Ya pagado no se toca, y quién pagó solo se puede cambiar mientras el registro no esté liquidado.
+  - El **efectivo recibido** siempre lo recibe una persona. En Arriendos se elige **quién hizo la entrega** (se le debe la comisión).
+  - Registros antiguos sin persona son de Viviana.
 
 Las tarifas se pueden cambiar en la tabla `config` de Convex.
 
@@ -30,30 +36,18 @@ npm run dev      # en otra
 `.env.local` lo genera `npx convex dev` (no se versiona).
 
 ## Acceso
-La app pide un **PIN de 4 dígitos** y según el PIN muestra una versión distinta:
-
-| Rol | Quién | Ve |
-|---|---|---|
-| `admin` | PIN de `APP_PIN` | Todo (Resumen, Arriendos, Gastos, Taller, Vehículos, Dueños) |
-| `gastos` | p. ej. Viviana | Todo menos Taller |
-| `taller` | p. ej. Emilio | Solo Taller (mantenciones y vencimientos) |
-
-Los permisos se validan en el backend (cada función llama a `requirePin(pin, ...roles)` en `convex/lib.ts`), no solo ocultando pestañas.
-
-El PIN de administrador se define con `APP_PIN`:
+La app pide un **PIN de 4 dígitos compartido** (`APP_PIN`). Todos ven y pueden hacer todo (Inicio, Arriendos, Gastos, Taller, Vehículos, Dueños); no hay roles ni permisos.
 ```bash
 npx convex env set APP_PIN 1234          # dev
 npx convex env set APP_PIN 1234 --prod   # producción
 ```
+Cambiar el PIN = volver a fijar `APP_PIN`; quien tenga el PIN antiguo vuelve a la pantalla de ingreso.
 
-Los demás usuarios van en `APP_USERS`, un JSON con nombre, rol (`gastos` o `taller`) y PIN:
-```bash
-npx convex env set APP_USERS '[{"nombre":"Viviana","rol":"gastos","pin":"1111"},{"nombre":"Emilio","rol":"taller","pin":"2222"}]'          # dev
-npx convex env set APP_USERS '[{"nombre":"Viviana","rol":"gastos","pin":"1111"},{"nombre":"Emilio","rol":"taller","pin":"2222"}]' --prod   # producción
-```
-- **Cambiar el PIN de alguien** (o agregar/quitar un usuario) = volver a fijar `APP_USERS` con la lista completa actualizada. Quien siga con el PIN antiguo vuelve a la pantalla de ingreso.
-- Si `APP_USERS` falta o no es JSON válido, solo funciona el PIN de administrador. Se ignoran las entradas con PIN vacío, con un rol distinto de `gastos`/`taller`, con el mismo PIN que `APP_PIN` o con un PIN repetido (gana la primera).
-- El nombre se muestra arriba, junto a la fecha.
+**Perfil ("¿Quién eres?")**: después del PIN, cada dispositivo elige una vez quién lo usa (queda guardado en el teléfono). Es solo para el orden: lo que se registra queda con **"Registró: X"** (gastos, arriendos, Taller, vencimientos, cobros y pagos; lo que llega por Telegram queda a nombre del chofer). No da ni quita permisos.
+- El nombre aparece arriba; tocándolo se cambia de persona, se **agrega** a alguien nuevo ("+ Agregar persona") o se **quita** a alguien de la lista (sus registros se mantienen; volver a agregarlo con el mismo nombre lo reactiva). Los nombres no se renombran porque identifican sus registros.
+- Cerrar sesión borra el PIN y el perfil del dispositivo.
+- Personas iniciales (Viviana y Emilio), una sola vez tras desplegar: `npx convex run personas:seed` (agregar `--prod` en producción). Es idempotente.
+- La variable `APP_USERS` ya no se usa (se puede borrar con `npx convex env remove APP_USERS --prod`).
 
 ## Producción
 - Backend: `npx convex deploy` (deployment prod `enchanted-snail-101`) sube las funciones.

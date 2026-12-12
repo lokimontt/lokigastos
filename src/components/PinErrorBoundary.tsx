@@ -10,8 +10,7 @@ type State = { error: Error | null }
 
 /**
  * Captura errores de queries de Convex. Si el error es "PIN incorrecto" o
- * "APP_PIN no configurado", borra el PIN guardado y vuelve al login. Si es
- * "Sin permiso" (rol sin acceso), muestra un aviso con botón para cerrar sesión.
+ * "APP_PIN no configurado", borra el PIN guardado y vuelve al login.
  */
 export class PinErrorBoundary extends Component<Props, State> {
   state: State = { error: null }
@@ -32,17 +31,6 @@ export class PinErrorBoundary extends Component<Props, State> {
 
   render() {
     const { error } = this.state
-    if (error && esSinPermiso(error)) {
-      return (
-        <div className="card">
-          <div className="section-title">Sin permiso</div>
-          <p className="hint">Tu usuario no tiene acceso a esta sección. Cierra sesión y entra con otro PIN si lo necesitas.</p>
-          <button className="btn" onClick={this.props.onPinInvalido}>
-            Cerrar sesión
-          </button>
-        </div>
-      )
-    }
     if (error && !esErrorDePin(error)) {
       return (
         <div className="card">
@@ -57,10 +45,6 @@ export class PinErrorBoundary extends Component<Props, State> {
     if (error) return null
     return this.props.children
   }
-}
-
-function esSinPermiso(error: Error): boolean {
-  return (error?.message ?? '').includes('Sin permiso para esta sección')
 }
 
 function esErrorDePin(error: Error): boolean {

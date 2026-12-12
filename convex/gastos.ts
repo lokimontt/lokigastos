@@ -3,8 +3,24 @@ import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { categoriaGasto } from "./schema";
-import { cargarVehiculosConDueno, getVehiculoOrThrow, hoyChile, mesDe, requirePin } from "./lib";
-import { conciliarPersona, MSG_DESHACER_PRIMERO, pagoQueCerro, personaDe } from "./pagos";
+import {
+  actorDe,
+  borrarFotoSiHuerfana,
+  cargarVehiculosConDueno,
+  getVehiculoOrThrow,
+  hoyChile,
+  mesDe,
+  pinArgs,
+  requirePin,
+} from "./lib";
+import {
+  conciliarPersona,
+  MSG_DESHACER_PRIMERO,
+  normalizarPagador,
+  pagadorDe,
+  pagoQueCerro,
+  personaDe,
+} from "./pagos";
 
 const MSG_EFECTIVO_APLICADO =
   "Este efectivo ya pagó registros: deshaz ese pago en Inicio → Historial de pagos primero";
@@ -18,7 +34,7 @@ export const list = query({
     categoria: v.optional(categoriaGasto),
   },
   handler: async (ctx, args) => {
-    requirePin(args.pin, "gastos");
+    requirePin(args.pin);
     let gastos: Doc<"gastos">[];
     if (args.arriendoId !== undefined) {
       const arriendoId = args.arriendoId;
@@ -91,17 +107,6 @@ async function assertFotoExiste(
   if (!meta) throw new Error("La foto no existe en storage");
 }
 
-async function borrarFotoSiExiste(ctx: MutationCtx, fotoId: Id<"_storage">) {
-  // Telegram guarda la misma boleta en Taller y en Gastos: no borrarla si el otro registro la usa.
-  const enUso = await ctx.db
-    .query("mantenciones")
-    .withIndex("by_fotoId", (q) => q.eq("fotoId", fotoId))
-    .first();
-  if (enUso) return;
-  const meta = await ctx.db.system.get("_storage", fotoId);
-  if (meta) await ctx.storage.delete(fotoId);
-}
-
 function validarMonto(monto: number) {
   if (!Number.isInteger(monto) || monto < 0) {
     throw new Error("El monto debe ser un entero en CLP mayor o igual a 0");
@@ -117,9 +122,38 @@ function rechazarCategoriaTaller(categoria: Doc<"gastos">["categoria"]) {
   }
 }
 
+/**
+ * Quién pagó (pagador): nombre de una persona ⇒ se le debe (senderNombre);
+ * null ⇒ la empresa/dueño, nace pagado y no genera deuda ni entra a la conciliación.
+ */
+const pagadorArg = v.optional(v.union(v.string(), v.null()));
+
+const MSG_EFECTIVO_EMPRESA = "El efectivo siempre lo recibe una persona, no la empresa";
+
+/**
+ * Cambiar quién pagó solo se puede mientras no esté liquidado: cargo abierto o
+ * pagado por la empresa. Efectivo: solo si no se ha usado nada.
+ */
+async function validarCambioPagador(ctx: MutationCtx, gasto: Doc<"gastos">) {
+  if (gasto.categoria === "efectivo") {
+    if ((gasto.aplicado ?? 0) > 0) throw new Error(MSG_EFECTIVO_APLICADO);
+    if (gasto.pagado) {
+      throw new Error("Este efectivo ya se usó: no se puede cambiar quién lo recibió");
+    }
+    return;
+  }
+  if (gasto.pagadoPorEmpresa || !gasto.pagado) return;
+  if (await pagoQueCerro(ctx, { tabla: "gastos", doc: gasto })) {
+    throw new Error(
+      "Este gasto ya se pagó desde el historial de pagos: deshaz ese pago en Inicio → Historial de pagos antes de cambiar quién lo pagó",
+    );
+  }
+  throw new Error("Este gasto está marcado como pagado: desmárcalo antes de cambiar quién lo pagó");
+}
+
 export const create = mutation({
   args: {
-    pin: v.string(),
+    ...pinArgs,
     vehiculoId: v.id("vehiculos"),
     arriendoId: v.optional(v.id("arriendos")),
     categoria: categoriaGasto,
@@ -127,16 +161,20 @@ export const create = mutation({
     fecha: v.string(),
     descripcion: v.optional(v.string()),
     fotoId: v.optional(v.id("_storage")),
+    // Sin valor = comportamiento anterior (se le debe a Viviana)
+    pagador: pagadorArg,
   },
   returns: v.id("gastos"),
   handler: async (ctx, args) => {
-    requirePin(args.pin, "gastos");
+    requirePin(args.pin);
     await getVehiculoOrThrow(ctx, args.vehiculoId);
     if (args.arriendoId !== undefined) {
       await validarArriendo(ctx, args.arriendoId, args.vehiculoId);
     }
     rechazarCategoriaTaller(args.categoria);
     validarMonto(args.monto);
+    const pagador = args.pagador === undefined ? undefined : normalizarPagador(args.pagador);
+    if (pagador === null && args.categoria === "efectivo") throw new Error(MSG_EFECTIVO_EMPRESA);
     if (args.fotoId !== undefined) await assertFotoExiste(ctx, args.fotoId);
     const id = await ctx.db.insert("gastos", {
       vehiculoId: args.vehiculoId,
@@ -147,17 +185,22 @@ export const create = mutation({
       mes: mesDe(args.fecha),
       descripcion: args.descripcion?.trim() || undefined,
       fotoId: args.fotoId,
-      pagado: false,
+      senderNombre: pagador ?? undefined,
+      pagadoPorEmpresa: pagador === null ? true : undefined,
+      pagado: pagador === null,
+      registradoPor: actorDe(args.actor),
     });
-    // Registros de la web son de Viviana (sin senderNombre)
-    await conciliarPersona(ctx, personaDe({}), hoyChile());
+    // Lo pagado por la empresa no se le debe a nadie
+    if (pagador !== null) {
+      await conciliarPersona(ctx, personaDe({ senderNombre: pagador }), hoyChile());
+    }
     return id;
   },
 });
 
 export const update = mutation({
   args: {
-    pin: v.string(),
+    ...pinArgs,
     id: v.id("gastos"),
     vehiculoId: v.optional(v.id("vehiculos")),
     // null = desligar del arriendo
@@ -169,15 +212,26 @@ export const update = mutation({
     // null = quitar la foto (se borra del storage)
     fotoId: v.optional(v.union(v.id("_storage"), v.null())),
     pagado: v.optional(v.boolean()),
+    pagador: pagadorArg,
   },
   returns: v.null(),
-  handler: async (ctx, { pin, id, ...campos }) => {
-    requirePin(pin, "gastos");
+  handler: async (ctx, { pin, id, pagador, ...campos }) => {
+    requirePin(pin);
     const gasto = await ctx.db.get("gastos", id);
     if (!gasto) throw new Error("Gasto no encontrado");
 
     const patch: Partial<Omit<Doc<"gastos">, "_id" | "_creationTime">> = {};
     const vehiculoId = campos.vehiculoId ?? gasto.vehiculoId;
+    const categoriaFinal = campos.categoria ?? gasto.categoria;
+
+    const pagadorActual = pagadorDe(gasto);
+    const pagadorFinal = pagador === undefined ? pagadorActual : normalizarPagador(pagador);
+    const cambiaPagador = pagadorFinal !== pagadorActual;
+    if (pagadorFinal === null && categoriaFinal === "efectivo") throw new Error(MSG_EFECTIVO_EMPRESA);
+    if (cambiaPagador) await validarCambioPagador(ctx, gasto);
+    if (pagadorFinal === null && campos.pagado === false) {
+      throw new Error("Lo pagó la empresa: no queda pendiente con nadie. Si lo pagó una persona, cambia quién lo pagó");
+    }
 
     // Efectivo ya usado para pagar: no se puede desarmar desde aquí
     const aplicado = gasto.categoria === "efectivo" ? (gasto.aplicado ?? 0) : 0;
@@ -237,62 +291,84 @@ export const update = mutation({
     if (campos.descripcion !== undefined) {
       patch.descripcion = campos.descripcion.trim() || undefined;
     }
+    let fotoAnterior: Id<"_storage"> | undefined;
     if (campos.fotoId !== undefined) {
       const nuevaFoto = campos.fotoId ?? undefined;
       if (nuevaFoto !== undefined && nuevaFoto !== gasto.fotoId) {
         await assertFotoExiste(ctx, nuevaFoto);
       }
-      if (gasto.fotoId && gasto.fotoId !== nuevaFoto) {
-        await borrarFotoSiExiste(ctx, gasto.fotoId);
-      }
+      if (gasto.fotoId && gasto.fotoId !== nuevaFoto) fotoAnterior = gasto.fotoId;
       patch.fotoId = nuevaFoto;
     }
     if (campos.pagado !== undefined && aplicado === 0) patch.pagado = campos.pagado;
+    if (cambiaPagador) {
+      if (pagadorFinal === null) {
+        patch.pagadoPorEmpresa = true;
+        patch.senderNombre = undefined;
+        patch.pagado = true;
+      } else {
+        patch.pagadoPorEmpresa = undefined;
+        patch.senderNombre = pagadorFinal;
+        // Lo que pagó la empresa pasa a ser una deuda abierta con la persona
+        if (gasto.pagadoPorEmpresa) patch.pagado = campos.pagado ?? false;
+      }
+    }
 
     await ctx.db.patch("gastos", id, patch);
-    await conciliarPersona(ctx, personaDe(gasto), hoyChile());
+    if (fotoAnterior) await borrarFotoSiHuerfana(ctx, fotoAnterior);
+    for (const persona of new Set([pagadorActual, pagadorFinal])) {
+      if (persona !== null) await conciliarPersona(ctx, persona, hoyChile());
+    }
     return null;
   },
 });
 
 export const remove = mutation({
-  args: { pin: v.string(), id: v.id("gastos") },
+  args: { ...pinArgs, id: v.id("gastos") },
   returns: v.null(),
   handler: async (ctx, { pin, id }) => {
-    requirePin(pin, "gastos");
+    requirePin(pin);
     const gasto = await ctx.db.get("gastos", id);
     if (!gasto) throw new Error("Gasto no encontrado");
     if (gasto.categoria === "efectivo" && (gasto.aplicado ?? 0) > 0) {
       throw new Error(MSG_EFECTIVO_APLICADO);
     }
-    if (gasto.fotoId) await borrarFotoSiExiste(ctx, gasto.fotoId);
+    // Un trabajo de Taller pagado por una persona queda sin gasto ligado
+    const ligadas = await ctx.db
+      .query("mantenciones")
+      .withIndex("by_gastoId", (q) => q.eq("gastoId", id))
+      .take(20);
+    for (const m of ligadas) await ctx.db.patch("mantenciones", m._id, { gastoId: undefined });
     await ctx.db.delete("gastos", id);
-    await conciliarPersona(ctx, personaDe(gasto), hoyChile());
+    // Telegram y Taller guardan la misma boleta en ambos registros: solo se borra si nadie más la usa.
+    if (gasto.fotoId) await borrarFotoSiHuerfana(ctx, gasto.fotoId);
+    const persona = pagadorDe(gasto);
+    if (persona !== null) await conciliarPersona(ctx, persona, hoyChile());
     return null;
   },
 });
 
 /** Borra una foto subida que no llegó a asociarse a un gasto (p.ej. si create falló). */
 export const descartarFoto = mutation({
-  args: { pin: v.string(), fotoId: v.id("_storage") },
+  args: { ...pinArgs, fotoId: v.id("_storage") },
   returns: v.null(),
   handler: async (ctx, { pin, fotoId }) => {
-    requirePin(pin, "gastos");
+    requirePin(pin);
     const enUso = await ctx.db
       .query("gastos")
       .withIndex("by_fotoId", (q) => q.eq("fotoId", fotoId))
       .first();
     if (enUso) throw new Error("La foto está asociada a un gasto");
-    await borrarFotoSiExiste(ctx, fotoId);
+    await borrarFotoSiHuerfana(ctx, fotoId);
     return null;
   },
 });
 
 export const generateUploadUrl = mutation({
-  args: { pin: v.string() },
+  args: { ...pinArgs },
   returns: v.string(),
   handler: async (ctx, args) => {
-    requirePin(args.pin, "gastos");
+    requirePin(args.pin);
     return await ctx.storage.generateUploadUrl();
   },
 });

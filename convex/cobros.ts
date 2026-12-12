@@ -2,9 +2,11 @@ import { mutation, query } from "./_generated/server";
 import { v } from "convex/values";
 import type { Doc } from "./_generated/dataModel";
 import {
+  actorDe,
   cargarVehiculosConDueno,
   getVehiculoOrThrow,
   mesDe,
+  pinArgs,
   requirePin,
 } from "./lib";
 
@@ -35,7 +37,7 @@ export const list = query({
     transferido: v.optional(v.boolean()),
   },
   handler: async (ctx, args) => {
-    requirePin(args.pin, "gastos");
+    requirePin(args.pin);
     const { mes, transferido } = args;
     let cobros: Doc<"cobros">[];
     if (transferido === false) {
@@ -72,7 +74,7 @@ export const list = query({
 
 export const create = mutation({
   args: {
-    pin: v.string(),
+    ...pinArgs,
     vehiculoId: v.id("vehiculos"),
     fecha: v.string(),
     medio,
@@ -81,7 +83,7 @@ export const create = mutation({
   },
   returns: v.id("cobros"),
   handler: async (ctx, args) => {
-    requirePin(args.pin, "gastos");
+    requirePin(args.pin);
     await getVehiculoOrThrow(ctx, args.vehiculoId);
     if (!Number.isInteger(args.monto) || args.monto <= 0) {
       throw new Error("El monto debe ser un entero en CLP mayor a 0");
@@ -95,15 +97,16 @@ export const create = mutation({
       ...calcularCobro(args.monto, args.medio),
       descripcion: args.descripcion?.trim() || undefined,
       transferido: false,
+      registradoPor: actorDe(args.actor),
     });
   },
 });
 
 export const setTransferido = mutation({
-  args: { pin: v.string(), id: v.id("cobros"), transferido: v.boolean() },
+  args: { ...pinArgs, id: v.id("cobros"), transferido: v.boolean() },
   returns: v.null(),
   handler: async (ctx, { pin, id, transferido }) => {
-    requirePin(pin, "gastos");
+    requirePin(pin);
     const c = await ctx.db.get("cobros", id);
     if (!c) throw new Error("Cobro no encontrado");
     await ctx.db.patch("cobros", id, { transferido });
@@ -112,10 +115,10 @@ export const setTransferido = mutation({
 });
 
 export const remove = mutation({
-  args: { pin: v.string(), id: v.id("cobros") },
+  args: { ...pinArgs, id: v.id("cobros") },
   returns: v.null(),
   handler: async (ctx, { pin, id }) => {
-    requirePin(pin, "gastos");
+    requirePin(pin);
     const c = await ctx.db.get("cobros", id);
     if (!c) throw new Error("Cobro no encontrado");
     await ctx.db.delete("cobros", id);
@@ -126,13 +129,13 @@ export const remove = mutation({
 /** Marca como transferidos todos los cobros pendientes de los autos de un dueño. */
 export const transferirDueno = mutation({
   args: {
-    pin: v.string(),
+    ...pinArgs,
     duenoId: v.id("duenos"),
     mes: v.optional(v.string()),
   },
   returns: v.object({ cobros: v.number(), monto: v.number() }),
   handler: async (ctx, { pin, duenoId, mes }) => {
-    requirePin(pin, "gastos");
+    requirePin(pin);
     if (mes !== undefined && !/^\d{4}-\d{2}$/.test(mes)) throw new Error("Mes inválido");
     const vehiculos = await ctx.db
       .query("vehiculos")

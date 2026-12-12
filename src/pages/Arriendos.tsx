@@ -12,6 +12,9 @@ import { Chips } from '../components/Chips'
 import { useConfirm } from '../lib/confirm'
 import { ItemCard, ItemMeta, ItemStats } from '../components/ItemCard'
 import { Card, Empty, Loading, PagadoBadge, Patente, TableWrap } from '../components/Ui'
+import { PersonaFilter } from '../components/PersonaFilter'
+import { usePin } from '../lib/pin'
+import { opcionesPersonas, personaDe, textoRegistro } from '../lib/personas'
 
 type Props = {
   onAgregarGasto: (vehiculoId: Id<'vehiculos'>, arriendoId: Id<'arriendos'>) => void
@@ -21,10 +24,14 @@ export function Arriendos({ onAgregarGasto }: Props) {
   const toast = useToast()
   const confirm = useConfirm()
   const isMobile = useIsMobile()
+  const { perfil } = usePin()
   const vehiculos = usePinQuery(api.vehiculos.list)
   const config = usePinQuery(api.config.get)
+  const personas = usePinQuery(api.personas.list)
   const [mes, setMes] = useState('')
-  const arriendos = usePinQuery(api.arriendos.list, { mes: mes || undefined })
+  const [fPersona, setFPersona] = useState('')
+  const arriendosCargados = usePinQuery(api.arriendos.list, { mes: mes || undefined })
+  const arriendos = arriendosCargados?.filter((a) => !fPersona || personaDe(a) === fPersona)
   const crear = usePinMutation(api.arriendos.create)
   const actualizar = usePinMutation(api.arriendos.update)
   const eliminar = usePinMutation(api.arriendos.remove)
@@ -35,6 +42,8 @@ export function Arriendos({ onAgregarGasto }: Props) {
   const [termino, setTermino] = useState(hoy())
   const [cliente, setCliente] = useState('')
   const [notas, setNotas] = useState('')
+  // Quién hizo la entrega: se le debe la comisión
+  const [persona, setPersona] = useState(perfil ?? '')
   const [guardando, setGuardando] = useState(false)
   const [diasTxt, setDiasTxt] = useState<string | null>(null)
 
@@ -49,6 +58,7 @@ export function Arriendos({ onAgregarGasto }: Props) {
     setInicio(h)
     setTermino(h)
     setDiasTxt(null)
+    setPersona(perfil ?? '')
     setAbierto(true)
   }
 
@@ -87,6 +97,10 @@ export function Arriendos({ onAgregarGasto }: Props) {
       toast('El término debe ser igual o posterior al inicio', 'error')
       return
     }
+    if (!persona) {
+      toast('Elige quién hizo la entrega', 'error')
+      return
+    }
     setGuardando(true)
     try {
       await crear({
@@ -95,6 +109,7 @@ export function Arriendos({ onAgregarGasto }: Props) {
         termino,
         cliente: cliente.trim() || undefined,
         notas: notas.trim() || undefined,
+        persona,
       })
       toast(`Arriendo registrado — ${dias} día${dias === 1 ? '' : 's'}, comisión ${clp(comision)}`)
       setCliente('')
@@ -132,6 +147,15 @@ export function Arriendos({ onAgregarGasto }: Props) {
     }
   }
 
+  type ArriendoRow = NonNullable<typeof arriendos>[number]
+  const registro = (a: ArriendoRow) =>
+    textoRegistro({
+      registro: a.registradoPor ?? a.senderNombre,
+      telegram: Boolean(a.telegramUser),
+      verbo: 'Entregó',
+      quien: personaDe(a),
+    })
+  const activasNombres = (personas ?? []).filter((p) => p.activo).map((p) => p.nombre)
 
   return (
     <>
@@ -147,12 +171,13 @@ export function Arriendos({ onAgregarGasto }: Props) {
       >
         <div className="filter-stack">
           <MesFilter value={mes} onChange={setMes} />
+          <PersonaFilter claves={(arriendosCargados ?? []).map((a) => personaDe(a))} value={fPersona} onChange={setFPersona} />
         </div>
         {arriendos === undefined ? (
           <Loading />
         ) : arriendos.length === 0 ? (
-          <Empty icon="🚗" hint={mes ? 'Prueba con otro mes.' : 'Toca + para registrar tu primera entrega.'}>
-            {mes ? 'Sin arriendos en este mes' : 'Sin arriendos registrados'}
+          <Empty icon="🚗" hint={mes || fPersona ? 'Prueba con otro mes o quita los filtros.' : 'Toca + para registrar tu primera entrega.'}>
+            {mes || fPersona ? 'Sin arriendos con estos filtros' : 'Sin arriendos registrados'}
           </Empty>
         ) : isMobile ? (
           <div className="item-list">
@@ -192,6 +217,7 @@ export function Arriendos({ onAgregarGasto }: Props) {
                     {a.cliente && <span>{a.dueno.nombre}</span>}
                   </ItemMeta>
                   {a.notas && <div className="item-desc">{a.notas}</div>}
+                  {registro(a) && <div className="registro">{registro(a)}</div>}
                   <ItemStats
                     items={[
                       { label: 'Comisión', value: clp(comisionArr), className: 'green strong' },
@@ -236,6 +262,7 @@ export function Arriendos({ onAgregarGasto }: Props) {
                       <td className="wrap-text">
                         {a.cliente || <span className="muted">—</span>}
                         {a.notas && <div className="muted" style={{ fontSize: 11 }}>{a.notas}</div>}
+                        {registro(a) && <div className="registro">{registro(a)}</div>}
                       </td>
                       <td className="num green strong">{clp(comisionArr)}</td>
                       <td className="num">{clp(a.gastosEntrega)}</td>
@@ -334,6 +361,16 @@ export function Arriendos({ onAgregarGasto }: Props) {
                 />
               </div>
             </div>
+          </div>
+
+          <div className="field">
+            <label>¿Quién hizo la entrega?</label>
+            {personas === undefined ? (
+              <Loading rows={1} />
+            ) : (
+              <Chips ariaLabel="Quién hizo la entrega" options={opcionesPersonas(activasNombres, persona || null)} value={persona || null} onChange={setPersona} />
+            )}
+            <p className="hint">La comisión se le debe a esta persona.</p>
           </div>
 
           <div className="row">

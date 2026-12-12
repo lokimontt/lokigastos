@@ -26,6 +26,7 @@ import { Chips } from '../components/Chips'
 import { MontoInput } from '../components/MontoInput'
 import { FotoInput } from '../components/FotoInput'
 import { Empty, Loading, Patente } from '../components/Ui'
+import { EMPRESA, EMPRESA_LABEL, opcionesPersonas } from '../lib/personas'
 
 type Subtab = 'alarmas' | 'historial'
 
@@ -74,6 +75,7 @@ export function Mecanica({ subtabInicial, subtabKey }: Props) {
 
   // ---- queries
   const vehiculos = usePinQuery(api.vehiculos.list)
+  const personas = usePinQuery(api.personas.list)
   const vencimientos = usePinQuery(api.vencimientos.list, {
     vehiculoId: fVehiculo ? (fVehiculo as Id<'vehiculos'>) : undefined,
     soloPendientes,
@@ -134,12 +136,17 @@ export function Mecanica({ subtabInicial, subtabKey }: Props) {
   const [mFoto, setMFoto] = useState<{ blob: Blob; url: string } | null>(null)
   const [mFotoExistente, setMFotoExistente] = useState<string | null>(null)
   const [mFotoQuitar, setMFotoQuitar] = useState(false)
+  // Quién pagó el trabajo (con costo): EMPRESA (por defecto) o una persona (se le debe)
+  const [mPagador, setMPagador] = useState(EMPRESA)
+  // Edición: el gasto ligado ya se le pagó a la persona (no se puede cambiar quién pagó)
+  const [mPagadorFijo, setMPagadorFijo] = useState(false)
   const [mProcesandoFoto, setMProcesandoFoto] = useState(false)
   const [mGuardando, setMGuardando] = useState<false | 'foto' | 'datos'>(false)
 
   const activos = (vehiculos ?? []).filter((v) => v.activo)
   const esCambioAceite = mTipo === 'cambio_aceite'
   const kmActualNum = mKm.trim() ? parseMonto(mKm) : undefined
+  const mCostoNum = mCosto.trim() ? parseMonto(mCosto) : undefined
 
   const vehiculosParaSelect = (actualId: string) =>
     (vehiculos ?? []).filter((v) => v.activo || (actualId !== '' && v._id === actualId))
@@ -325,6 +332,8 @@ export function Mecanica({ subtabInicial, subtabKey }: Props) {
     setMProxKm('')
     setMProxFecha('')
     setMNotas('')
+    setMPagador(EMPRESA)
+    setMPagadorFijo(false)
     limpiarFotoMant()
     setMFotoExistente(null)
     setMFotoQuitar(false)
@@ -343,6 +352,8 @@ export function Mecanica({ subtabInicial, subtabKey }: Props) {
     setMProxKm(m.proximoKm !== undefined ? String(m.proximoKm) : '')
     setMProxFecha(m.proximaFecha ?? '')
     setMNotas(m.notas ?? '')
+    setMPagador(m.pagador?.persona ?? EMPRESA)
+    setMPagadorFijo(m.pagador?.pagado ?? false)
     limpiarFotoMant()
     setMFotoExistente(m.fotoUrl ?? null)
     setMFotoQuitar(false)
@@ -410,6 +421,8 @@ export function Mecanica({ subtabInicial, subtabKey }: Props) {
           proximaFecha: mProxFecha || null,
           fotoId: uploadedFotoId ?? (mFotoQuitar ? null : undefined),
           notas: mNotas.trim() || null,
+          // Ya pagado a la persona: no se envía (el backend no lo deja cambiar)
+          pagador: mPagadorFijo || !(costoNum && costoNum > 0) ? undefined : mPagador === EMPRESA ? null : mPagador,
         })
         toast('Registro actualizado')
       } else {
@@ -425,8 +438,13 @@ export function Mecanica({ subtabInicial, subtabKey }: Props) {
           proximaFecha: mProxFecha || undefined,
           fotoId: uploadedFotoId,
           notas: mNotas.trim() || undefined,
+          pagador: costoNum && costoNum > 0 && mPagador !== EMPRESA ? mPagador : null,
         })
-        toast('Mantención registrada')
+        toast(
+          costoNum && costoNum > 0 && mPagador !== EMPRESA
+            ? `Mantención registrada — queda en Gastos, se le debe a ${mPagador}`
+            : 'Mantención registrada',
+        )
       }
       limpiarFotoMant()
       setMFotoExistente(null)
@@ -594,6 +612,7 @@ export function Mecanica({ subtabInicial, subtabKey }: Props) {
                           <div className="lrow-meta">
                             <span>{v.dueno.nombre}</span>
                             <span>Aviso {v.avisarDiasAntes} días antes</span>
+                            {v.registradoPor && <span>Registró: {v.registradoPor}</span>}
                           </div>
                           {v.notas && <div className="item-desc">{v.notas}</div>}
                           <div className="lrow-actions">
@@ -740,6 +759,17 @@ export function Mecanica({ subtabInicial, subtabKey }: Props) {
                                 <span>{m.dueno.nombre}</span>
                               </div>
                               {m.notas && <div className="item-desc">{m.notas}</div>}
+                              {(m.registradoPor || m.pagador) && (
+                                <div className="registro">
+                                  {[
+                                    m.registradoPor && `Registró: ${m.registradoPor}`,
+                                    m.pagador &&
+                                      `Pagó: ${m.pagador.persona} (${m.pagador.pagado ? 'ya se le pagó' : 'pendiente en Gastos'})`,
+                                  ]
+                                    .filter(Boolean)
+                                    .join(' · ')}
+                                </div>
+                              )}
                             </div>
                             {m.fotoUrl && (
                               <button
@@ -1021,6 +1051,35 @@ export function Mecanica({ subtabInicial, subtabKey }: Props) {
               />
             </div>
           </div>
+
+          {mCostoNum !== undefined && mCostoNum > 0 && (
+            <div className="field">
+              <label>¿Quién pagó?</label>
+              {personas === undefined ? (
+                <Loading rows={1} />
+              ) : (
+                <Chips
+                  ariaLabel="Quién pagó el trabajo"
+                  options={[
+                    { value: EMPRESA, label: EMPRESA_LABEL, disabled: mPagadorFijo && mPagador !== EMPRESA },
+                    ...opcionesPersonas(
+                      (personas ?? []).filter((p) => p.activo).map((p) => p.nombre),
+                      mPagador,
+                    ).map((o) => ({ ...o, disabled: mPagadorFijo && o.value !== mPagador })),
+                  ]}
+                  value={mPagador}
+                  onChange={setMPagador}
+                />
+              )}
+              <p className="hint">
+                {mPagadorFijo
+                  ? `Ya se le pagó a ${mPagador}: no se puede cambiar quién pagó.`
+                  : mPagador === EMPRESA
+                    ? 'Lo pagó la empresa o el dueño: no queda deuda con nadie.'
+                    : `Queda también en Gastos y se le debe a ${mPagador} hasta que se le pague.`}
+              </p>
+            </div>
+          )}
 
           <div className="row">
             <div className="field">

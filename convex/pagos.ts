@@ -2,7 +2,7 @@ import { internalMutation, mutation, query } from "./_generated/server";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { v, type Infer } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
-import { cargarVehiculosConDueno, hoyChile, mesDe, parseFechaUTC, requirePin } from "./lib";
+import { actorDe, cargarVehiculosConDueno, hoyChile, mesDe, parseFechaUTC, pinArgs, requirePin } from "./lib";
 import { consumoPago, tipoPago } from "./schema";
 
 /*
@@ -22,9 +22,25 @@ type Ctx = QueryCtx | MutationCtx;
 
 export const PERSONA_DEFAULT = "Viviana";
 
-/** Persona de un registro: los creados en la web no tienen senderNombre. */
+/**
+ * Persona a la que se le debe un registro (quien lo pagó / hizo la entrega).
+ * Registros antiguos de la web no tienen senderNombre: son de Viviana.
+ */
 export function personaDe(r: { senderNombre?: string }): string {
   return r.senderNombre?.trim() || PERSONA_DEFAULT;
+}
+
+/** Quién pagó un gasto: null = la empresa/dueño (no se le debe a nadie). */
+export function pagadorDe(g: Doc<"gastos">): string | null {
+  return g.pagadoPorEmpresa ? null : personaDe(g);
+}
+
+/** Pagador recibido de la web: nombre de persona (sin espacios sobrantes) o null = empresa. */
+export function normalizarPagador(pagador: string | null): string | null {
+  if (pagador === null) return null;
+  const nombre = pagador.trim();
+  if (!nombre) throw new Error("Elige quién lo pagó");
+  return nombre;
 }
 
 /** Saldo sin usar de un efectivo (0 si ya se usó o es del sistema anterior). */
@@ -102,7 +118,7 @@ export async function cargarPendientes(
   }
   const efectivos: { nombre: string; credito: Credito }[] = [];
   for (const g of gastos) {
-    if (g.pagado) continue;
+    if (g.pagado || g.pagadoPorEmpresa) continue;
     const nombre = personaDe(g);
     if (!incluye(nombre)) continue;
     if (g.categoria === "efectivo") {
@@ -306,7 +322,7 @@ async function planPago(ctx: Ctx, vehiculoIds: Id<"vehiculos">[], mes: string | 
 }
 
 const pagoArgs = {
-  pin: v.string(),
+  ...pinArgs,
   vehiculoIds: v.array(v.id("vehiculos")),
   mes: v.optional(v.string()),
 };
@@ -328,7 +344,7 @@ export const previsualizarPago = query({
     ),
   }),
   handler: async (ctx, { pin, vehiculoIds, mes }) => {
-    requirePin(pin, "gastos");
+    requirePin(pin);
     const plan = await planPago(ctx, vehiculoIds, mes);
     return {
       bruto: plan.reduce((s, p) => s + p.bruto, 0),
@@ -356,8 +372,8 @@ export const pagarPendiente = mutation({
     gastos: v.number(),
     monto: v.number(),
   }),
-  handler: async (ctx, { pin, vehiculoIds, mes }) => {
-    requirePin(pin, "gastos");
+  handler: async (ctx, { pin, actor, vehiculoIds, mes }) => {
+    requirePin(pin);
     const plan = await planPago(ctx, vehiculoIds, mes);
     const fecha = hoyChile();
     let arriendos = 0;
@@ -375,6 +391,7 @@ export const pagarPendiente = mutation({
         monto: p.aTransferir,
         ...ids,
         consumos: p.consumos,
+        registradoPor: actorDe(actor),
       });
       arriendos += ids.arriendoIds.length;
       gastos += ids.gastoIds.length;
@@ -393,7 +410,7 @@ function validarMontoPositivo(monto: number) {
 /** Adelanto parcial a una persona: queda como crédito y paga sus cargos más antiguos. */
 export const abonar = mutation({
   args: {
-    pin: v.string(),
+    ...pinArgs,
     persona: v.string(),
     monto: v.number(),
     fecha: v.string(),
@@ -401,7 +418,7 @@ export const abonar = mutation({
   },
   returns: v.object({ cubierto: v.number(), saldo: v.number() }),
   handler: async (ctx, args) => {
-    requirePin(args.pin, "gastos");
+    requirePin(args.pin);
     const persona = args.persona.trim();
     if (!persona) throw new Error("Falta la persona");
     validarMontoPositivo(args.monto);
@@ -417,6 +434,7 @@ export const abonar = mutation({
       gastoIds: [],
       consumos: [],
       nota: args.nota?.trim() || undefined,
+      registradoPor: actorDe(args.actor),
     });
     const r = await conciliarPersona(ctx, persona, args.fecha);
     return { cubierto: r.cubierto, saldo: r.saldo };
@@ -425,10 +443,10 @@ export const abonar = mutation({
 
 /** La persona entregó al dueño el efectivo que le sobraba de los autos de ese dueño. */
 export const entregarEfectivo = mutation({
-  args: { pin: v.string(), persona: v.string(), duenoId: v.id("duenos") },
+  args: { ...pinArgs, persona: v.string(), duenoId: v.id("duenos") },
   returns: v.number(),
-  handler: async (ctx, { pin, persona, duenoId }) => {
-    requirePin(pin, "gastos");
+  handler: async (ctx, { pin, actor, persona, duenoId }) => {
+    requirePin(pin);
     const p = (await cargarPendientes(ctx, persona)).get(persona);
     const vehiculos = await ctx.db
       .query("vehiculos")
@@ -454,6 +472,7 @@ export const entregarEfectivo = mutation({
       gastoIds: [],
       consumos,
       duenoId,
+      registradoPor: actorDe(actor),
     });
     return monto;
   },
@@ -475,10 +494,11 @@ export const historial = query({
       aplicado: v.optional(v.number()), // abono: parte ya usada
       dueno: v.optional(v.string()), // entrega
       nota: v.optional(v.string()),
+      registradoPor: v.optional(v.string()), // sin valor = automático
     }),
   ),
   handler: async (ctx, { pin, mes }) => {
-    requirePin(pin, "gastos");
+    requirePin(pin);
     const rows =
       mes !== undefined
         ? await ctx.db
@@ -503,6 +523,7 @@ export const historial = query({
         aplicado: p.tipo === "abono" ? (p.aplicado ?? 0) : undefined,
         dueno: p.duenoId ? (duenosById.get(p.duenoId)?.nombre ?? "?") : undefined,
         nota: p.nota,
+        registradoPor: p.registradoPor,
       }));
   },
 });
@@ -512,10 +533,10 @@ export const historial = query({
  * No concilia después (volvería a cerrar lo mismo); el próximo registro lo hará.
  */
 export const deshacer = mutation({
-  args: { pin: v.string(), id: v.id("pagos") },
+  args: { ...pinArgs, id: v.id("pagos") },
   returns: v.null(),
   handler: async (ctx, { pin, id }) => {
-    requirePin(pin, "gastos");
+    requirePin(pin);
     const p = await ctx.db.get("pagos", id);
     if (!p) throw new Error("Pago no encontrado");
     if (p.tipo === "abono" && (p.aplicado ?? 0) > 0) {
