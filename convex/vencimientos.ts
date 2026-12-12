@@ -114,7 +114,7 @@ export const list = query({
   },
   returns: v.array(vencimientoEnriquecidoValidator),
   handler: async (ctx, args) => {
-    requirePin(args.pin);
+    requirePin(args.pin, "taller");
     parseFechaUTC(args.hoy);
 
     let rows: Doc<"vencimientos">[];
@@ -192,7 +192,8 @@ export const alertasResumen = query({
     urgentes: v.array(alertaUrgenteValidator),
   }),
   handler: async (ctx, args) => {
-    requirePin(args.pin);
+    // Banner de Inicio (gastos) y badge de Taller: lo leen todos los roles.
+    requirePin(args.pin, "gastos", "taller");
     parseFechaUTC(args.hoy);
 
     const pendientes = await ctx.db
@@ -277,7 +278,7 @@ export const create = mutation({
   },
   returns: v.id("vencimientos"),
   handler: async (ctx, args) => {
-    requirePin(args.pin);
+    requirePin(args.pin, "taller");
     await getVehiculoOrThrow(ctx, args.vehiculoId);
     parseFechaUTC(args.fechaVencimiento);
 
@@ -315,7 +316,7 @@ export const update = mutation({
   },
   returns: v.null(),
   handler: async (ctx, { pin, id, ...campos }) => {
-    requirePin(pin);
+    requirePin(pin, "taller");
     const actual = await ctx.db.get("vencimientos", id);
     if (!actual) throw new Error("Vencimiento no encontrado");
 
@@ -370,7 +371,7 @@ export const renovar = mutation({
   },
   returns: v.id("vencimientos"),
   handler: async (ctx, { pin, id, nuevaFechaVencimiento, notas }) => {
-    requirePin(pin);
+    requirePin(pin, "taller");
     const prev = await ctx.db.get("vencimientos", id);
     if (!prev) throw new Error("Vencimiento no encontrado");
     await getVehiculoOrThrow(ctx, prev.vehiculoId);
@@ -394,7 +395,7 @@ export const remove = mutation({
   args: { pin: v.string(), id: v.id("vencimientos") },
   returns: v.null(),
   handler: async (ctx, { pin, id }) => {
-    requirePin(pin);
+    requirePin(pin, "taller");
     const actual = await ctx.db.get("vencimientos", id);
     if (!actual) throw new Error("Vencimiento no encontrado");
     await ctx.db.delete("vencimientos", id);

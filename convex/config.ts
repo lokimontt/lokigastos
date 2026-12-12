@@ -6,7 +6,7 @@ export const get = query({
   args: { pin: v.string() },
   returns: tarifasValidator,
   handler: async (ctx, args) => {
-    requirePin(args.pin);
+    requirePin(args.pin, "gastos");
     return await getTarifas(ctx);
   },
 });
@@ -15,7 +15,7 @@ export const set = mutation({
   args: { pin: v.string(), tarifaDia: v.number(), tarifaLavado: v.number() },
   returns: v.null(),
   handler: async (ctx, args) => {
-    requirePin(args.pin);
+    requirePin(args.pin, "gastos");
     for (const t of [args.tarifaDia, args.tarifaLavado]) {
       if (!Number.isInteger(t) || t < 0) {
         throw new Error("Las tarifas deben ser enteros en CLP mayores o iguales a 0");

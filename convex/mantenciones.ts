@@ -115,7 +115,7 @@ export const list = query({
   },
   returns: v.array(mantencionEnriquecidaValidator),
   handler: async (ctx, args) => {
-    requirePin(args.pin);
+    requirePin(args.pin, "taller");
 
     let rows: Doc<"mantenciones">[];
     if (args.vehiculoId !== undefined) {
@@ -180,7 +180,7 @@ export const create = mutation({
   },
   returns: v.id("mantenciones"),
   handler: async (ctx, args) => {
-    requirePin(args.pin);
+    requirePin(args.pin, "taller");
     await getVehiculoOrThrow(ctx, args.vehiculoId);
     parseFechaUTC(args.fecha);
 
@@ -240,7 +240,7 @@ export const update = mutation({
   },
   returns: v.null(),
   handler: async (ctx, { pin, id, ...campos }) => {
-    requirePin(pin);
+    requirePin(pin, "taller");
     const mantencion = await ctx.db.get("mantenciones", id);
     if (!mantencion) throw new Error("Mantención no encontrada");
 
@@ -334,7 +334,7 @@ export const remove = mutation({
   args: { pin: v.string(), id: v.id("mantenciones") },
   returns: v.null(),
   handler: async (ctx, { pin, id }) => {
-    requirePin(pin);
+    requirePin(pin, "taller");
     const mantencion = await ctx.db.get("mantenciones", id);
     if (!mantencion) throw new Error("Mantención no encontrada");
     if (mantencion.fotoId) {
@@ -349,7 +349,7 @@ export const generateUploadUrl = mutation({
   args: { pin: v.string() },
   returns: v.string(),
   handler: async (ctx, args) => {
-    requirePin(args.pin);
+    requirePin(args.pin, "taller");
     return await ctx.storage.generateUploadUrl();
   },
 });
@@ -359,7 +359,7 @@ export const descartarFoto = mutation({
   args: { pin: v.string(), fotoId: v.id("_storage") },
   returns: v.null(),
   handler: async (ctx, { pin, fotoId }) => {
-    requirePin(pin);
+    requirePin(pin, "taller");
     const recientes = await ctx.db
       .query("mantenciones")
       .withIndex("by_fecha")

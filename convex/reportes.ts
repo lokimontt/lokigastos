@@ -175,7 +175,7 @@ export const resumen = query({
     ),
   }),
   handler: async (ctx, args) => {
-    requirePin(args.pin);
+    requirePin(args.pin, "gastos");
     const { arriendos, gastos, porVehiculo } = await acumularPorVehiculo(
       ctx,
       args.mes,
@@ -348,7 +348,7 @@ export const pendientes = query({
     ),
   }),
   handler: async (ctx, { pin, mes }) => {
-    requirePin(pin);
+    requirePin(pin, "gastos");
     const [pendientesPorPersona, { vehiculosById }] = await Promise.all([
       cargarPendientes(ctx),
       cargarVehiculosConDueno(ctx),
@@ -509,7 +509,7 @@ export const porDueno = query({
     }),
   ),
   handler: async (ctx, args) => {
-    requirePin(args.pin);
+    requirePin(args.pin, "gastos");
     const { porVehiculo, vehiculosById } = await acumularPorVehiculo(
       ctx,
       args.mes,
@@ -595,7 +595,7 @@ export const mesesDisponibles = query({
   args: { pin: v.string() },
   returns: v.array(v.string()),
   handler: async (ctx, args) => {
-    requirePin(args.pin);
+    requirePin(args.pin, "gastos");
     const [arriendos, gastos, cobros] = await Promise.all([
       ctx.db.query("arriendos").withIndex("by_mes").collect(),
       ctx.db.query("gastos").withIndex("by_mes").collect(),

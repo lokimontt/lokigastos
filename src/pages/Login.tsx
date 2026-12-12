@@ -18,8 +18,8 @@ export function Login() {
     setCargando(true)
     setError(null)
     try {
-      const ok = await convex.query(api.auth.verificarPin, { pin })
-      if (ok) {
+      const sesion = await convex.query(api.auth.sesion, { pin })
+      if (sesion) {
         setPin(pin)
       } else {
         setError('PIN incorrecto. Intenta de nuevo.')

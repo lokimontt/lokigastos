@@ -12,7 +12,8 @@ import {
 export const list = query({
   args: { pin: v.string() },
   handler: async (ctx, args) => {
-    requirePin(args.pin);
+    // Lo usan los formularios de Gastos/Arriendos y de Taller.
+    requirePin(args.pin, "gastos", "taller");
     const { vehiculos, duenosById } = await cargarVehiculosConDueno(ctx);
     return vehiculos
       .map((veh) => {
@@ -51,7 +52,7 @@ export const create = mutation({
   },
   returns: v.id("vehiculos"),
   handler: async (ctx, args) => {
-    requirePin(args.pin);
+    requirePin(args.pin, "gastos");
     const patente = normalizarPatente(args.patente);
     if (!patente) throw new Error("La patente es obligatoria");
     await getDuenoOrThrow(ctx, args.duenoId);
@@ -78,7 +79,7 @@ export const update = mutation({
   },
   returns: v.null(),
   handler: async (ctx, { pin, id, ...campos }) => {
-    requirePin(pin);
+    requirePin(pin, "gastos");
     await getVehiculoOrThrow(ctx, id);
     const patch: Partial<{
       patente: string;
@@ -111,7 +112,7 @@ export const remove = mutation({
   args: { pin: v.string(), id: v.id("vehiculos") },
   returns: v.null(),
   handler: async (ctx, { pin, id }) => {
-    requirePin(pin);
+    requirePin(pin, "gastos");
     await getVehiculoOrThrow(ctx, id);
     const arriendo = await ctx.db
       .query("arriendos")

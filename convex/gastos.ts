@@ -18,7 +18,7 @@ export const list = query({
     categoria: v.optional(categoriaGasto),
   },
   handler: async (ctx, args) => {
-    requirePin(args.pin);
+    requirePin(args.pin, "gastos");
     let gastos: Doc<"gastos">[];
     if (args.arriendoId !== undefined) {
       const arriendoId = args.arriendoId;
@@ -130,7 +130,7 @@ export const create = mutation({
   },
   returns: v.id("gastos"),
   handler: async (ctx, args) => {
-    requirePin(args.pin);
+    requirePin(args.pin, "gastos");
     await getVehiculoOrThrow(ctx, args.vehiculoId);
     if (args.arriendoId !== undefined) {
       await validarArriendo(ctx, args.arriendoId, args.vehiculoId);
@@ -172,7 +172,7 @@ export const update = mutation({
   },
   returns: v.null(),
   handler: async (ctx, { pin, id, ...campos }) => {
-    requirePin(pin);
+    requirePin(pin, "gastos");
     const gasto = await ctx.db.get("gastos", id);
     if (!gasto) throw new Error("Gasto no encontrado");
 
@@ -259,7 +259,7 @@ export const remove = mutation({
   args: { pin: v.string(), id: v.id("gastos") },
   returns: v.null(),
   handler: async (ctx, { pin, id }) => {
-    requirePin(pin);
+    requirePin(pin, "gastos");
     const gasto = await ctx.db.get("gastos", id);
     if (!gasto) throw new Error("Gasto no encontrado");
     if (gasto.categoria === "efectivo" && (gasto.aplicado ?? 0) > 0) {
@@ -277,7 +277,7 @@ export const descartarFoto = mutation({
   args: { pin: v.string(), fotoId: v.id("_storage") },
   returns: v.null(),
   handler: async (ctx, { pin, fotoId }) => {
-    requirePin(pin);
+    requirePin(pin, "gastos");
     const enUso = await ctx.db
       .query("gastos")
       .withIndex("by_fotoId", (q) => q.eq("fotoId", fotoId))
@@ -292,7 +292,7 @@ export const generateUploadUrl = mutation({
   args: { pin: v.string() },
   returns: v.string(),
   handler: async (ctx, args) => {
-    requirePin(args.pin);
+    requirePin(args.pin, "gastos");
     return await ctx.storage.generateUploadUrl();
   },
 });

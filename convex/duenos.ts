@@ -5,7 +5,7 @@ import { getDuenoOrThrow, requirePin } from "./lib";
 export const list = query({
   args: { pin: v.string() },
   handler: async (ctx, args) => {
-    requirePin(args.pin);
+    requirePin(args.pin, "gastos");
     const duenos = await ctx.db
       .query("duenos")
       .withIndex("by_nombre")
@@ -27,7 +27,7 @@ export const create = mutation({
   },
   returns: v.id("duenos"),
   handler: async (ctx, args) => {
-    requirePin(args.pin);
+    requirePin(args.pin, "gastos");
     const nombre = args.nombre.trim();
     if (!nombre) throw new Error("El nombre es obligatorio");
     return await ctx.db.insert("duenos", {
@@ -50,7 +50,7 @@ export const update = mutation({
   },
   returns: v.null(),
   handler: async (ctx, { pin, id, ...campos }) => {
-    requirePin(pin);
+    requirePin(pin, "gastos");
     await getDuenoOrThrow(ctx, id);
     const patch: Partial<{
       nombre: string;
@@ -79,7 +79,7 @@ export const remove = mutation({
   args: { pin: v.string(), id: v.id("duenos") },
   returns: v.null(),
   handler: async (ctx, { pin, id }) => {
-    requirePin(pin);
+    requirePin(pin, "gastos");
     await getDuenoOrThrow(ctx, id);
     const vehiculo = await ctx.db
       .query("vehiculos")
