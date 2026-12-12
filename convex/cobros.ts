@@ -1,6 +1,6 @@
 import { mutation, query } from "./_generated/server";
 import type { MutationCtx } from "./_generated/server";
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import {
   actorDe,
@@ -78,7 +78,7 @@ export const list = query({
 /** Monto de un cobro: entero en CLP mayor a 0. */
 export function validarMontoCobro(monto: number) {
   if (!Number.isInteger(monto) || monto <= 0) {
-    throw new Error("El monto debe ser un entero en CLP mayor a 0");
+    throw new ConvexError("El monto debe ser un entero en CLP mayor a 0");
   }
 }
 
@@ -140,7 +140,7 @@ export const setTransferido = mutation({
   handler: async (ctx, { pin, id, transferido }) => {
     requirePin(pin);
     const c = await ctx.db.get("cobros", id);
-    if (!c) throw new Error("Cobro no encontrado");
+    if (!c) throw new ConvexError("Cobro no encontrado");
     await ctx.db.patch("cobros", id, { transferido });
     return null;
   },
@@ -152,7 +152,7 @@ export const remove = mutation({
   handler: async (ctx, { pin, id }) => {
     requirePin(pin);
     const c = await ctx.db.get("cobros", id);
-    if (!c) throw new Error("Cobro no encontrado");
+    if (!c) throw new ConvexError("Cobro no encontrado");
     await ctx.db.delete("cobros", id);
     return null;
   },
@@ -168,7 +168,7 @@ export const transferirDueno = mutation({
   returns: v.object({ cobros: v.number(), monto: v.number() }),
   handler: async (ctx, { pin, duenoId, mes }) => {
     requirePin(pin);
-    if (mes !== undefined && !/^\d{4}-\d{2}$/.test(mes)) throw new Error("Mes inválido");
+    if (mes !== undefined && !/^\d{4}-\d{2}$/.test(mes)) throw new ConvexError("Mes inválido");
     const vehiculos = await ctx.db
       .query("vehiculos")
       .withIndex("by_dueno", (q) => q.eq("duenoId", duenoId))

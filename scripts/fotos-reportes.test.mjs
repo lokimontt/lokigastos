@@ -813,10 +813,8 @@ test("gastos y arriendos: guardas del efectivo ya usado y de cargos pagados desd
   });
   assert.equal((await f.db.get("gastos", efId)).aplicado, 15000);
 
-  const ya = /Este efectivo ya pagó registros/;
-  await assert.rejects(() => gastosMod.remove._handler(f.ctx, { pin: PIN, id: efId }), ya);
-  await assert.rejects(() => gastosMod.update._handler(f.ctx, { pin: PIN, id: efId, monto: 10000 }), ya);
-  await assert.rejects(() => gastosMod.update._handler(f.ctx, { pin: PIN, id: efId, categoria: "bencina" }), ya);
+  // El efectivo se descuenta solo: no se marca a mano (eliminar o corregir el monto sí, ver pagos-correcciones.test.mjs)
+  const ya = /no se marca como pagado a mano/;
   await assert.rejects(() => gastosMod.update._handler(f.ctx, { pin: PIN, id: efId, pagado: true }), ya);
   // Cambios que no tocan lo aplicado sí se permiten
   await gastosMod.update._handler(f.ctx, { pin: PIN, id: efId, descripcion: "cliente Pérez", monto: 15000 });
@@ -831,7 +829,7 @@ test("gastos y arriendos: guardas del efectivo ya usado y de cargos pagados desd
   // El arriendo lo pagó el efectivo (fila en el historial): no se desmarca a mano
   await assert.rejects(
     () => arriendosMod.update._handler(f.ctx, { pin: PIN, id: a1, pagado: false }),
-    /deshaz ese pago/,
+    /Se pagó con efectivo que recibió Viviana\. Para cambiarlo, elimina o corrige ese efectivo\./,
   );
 
   // Un cargo marcado a mano sí se desmarca, y al desmarcarlo se concilia

@@ -277,9 +277,11 @@ export function Arriendos({ onAgregarGasto }: Props) {
                           + Cobro
                         </button>
                       )}
-                      <button type="button" className={'btn btn-sm' + (a.pagado ? '' : ' btn-green')} onClick={() => togglePagado(a._id, !a.pagado)}>
-                        {a.pagado ? 'Desmarcar' : 'Pagado'}
-                      </button>
+                      {a.cerradoPor !== 'efectivo' && (
+                        <button type="button" className={'btn btn-sm' + (a.pagado ? '' : ' btn-green')} onClick={() => togglePagado(a._id, !a.pagado)}>
+                          {a.pagado ? 'Desmarcar' : 'Pagado'}
+                        </button>
+                      )}
                       <button type="button" className="btn btn-sm btn-danger" onClick={() => onEliminar(a._id, a.vehiculo.patente)}>
                         Eliminar
                       </button>
@@ -361,9 +363,11 @@ export function Arriendos({ onAgregarGasto }: Props) {
                               + Cobro
                             </button>
                           )}
-                          <button type="button" className={'btn btn-sm' + (a.pagado ? '' : ' btn-green')} onClick={() => togglePagado(a._id, !a.pagado)}>
-                            {a.pagado ? 'Desmarcar' : 'Pagado'}
-                          </button>
+                          {a.cerradoPor !== 'efectivo' && (
+                            <button type="button" className={'btn btn-sm' + (a.pagado ? '' : ' btn-green')} onClick={() => togglePagado(a._id, !a.pagado)}>
+                              {a.pagado ? 'Desmarcar' : 'Pagado'}
+                            </button>
+                          )}
                           <button type="button" className="btn btn-sm btn-danger" onClick={() => onEliminar(a._id, a.vehiculo.patente)}>
                             Eliminar
                           </button>

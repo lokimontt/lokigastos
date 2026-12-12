@@ -235,8 +235,13 @@ test("cambiar quién pagó solo mientras no esté liquidado", async () => {
   const efectivo = await call(gastos.create, { vehiculoId, categoria: "efectivo", monto: 5000, fecha: "2026-04-03", pagador: "Ana" });
   assert.equal((await ctx.db.get("gastos", cargo)).pagado, true);
   assert.equal((await ctx.db.get("gastos", efectivo)).aplicado, 1000);
-  await assert.rejects(call(gastos.update, { id: efectivo, pagador: "Bea" }), /Este efectivo ya pagó registros/);
   await assert.rejects(call(gastos.update, { id: efectivo, pagador: null }), /El efectivo siempre lo recibe una persona/);
+  // Efectivo ya usado que en realidad recibió otra persona: se cambia y lo que pagó vuelve a pendiente
+  await call(gastos.update, { id: efectivo, pagador: "Bea" });
+  const movido = await ctx.db.get("gastos", efectivo);
+  assert.deepEqual([movido.senderNombre, movido.aplicado, movido.pagado], ["Bea", undefined, false]);
+  assert.equal((await ctx.db.get("gastos", cargo)).pagado, false);
+  assert.equal((await pendientesDe(call, "Ana")).bruto, 1000);
   const efectivoLibre = await call(gastos.create, { vehiculoId, categoria: "efectivo", monto: 900, fecha: "2026-04-04", pagador: "Carla" });
   await call(gastos.update, { id: efectivoLibre, pagador: "Bea" });
   assert.equal((await ctx.db.get("gastos", efectivoLibre)).senderNombre, "Bea");

@@ -1,5 +1,5 @@
 import { mutation, query } from "./_generated/server";
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import { getDuenoOrThrow, pinArgs, requirePin } from "./lib";
 
 export const list = query({
@@ -29,7 +29,7 @@ export const create = mutation({
   handler: async (ctx, args) => {
     requirePin(args.pin);
     const nombre = args.nombre.trim();
-    if (!nombre) throw new Error("El nombre es obligatorio");
+    if (!nombre) throw new ConvexError("El nombre es obligatorio");
     return await ctx.db.insert("duenos", {
       nombre,
       telefono: args.telefono?.trim() || undefined,
@@ -60,7 +60,7 @@ export const update = mutation({
     }> = {};
     if (campos.nombre !== undefined) {
       const nombre = campos.nombre.trim();
-      if (!nombre) throw new Error("El nombre es obligatorio");
+      if (!nombre) throw new ConvexError("El nombre es obligatorio");
       patch.nombre = nombre;
     }
     if (campos.telefono !== undefined) {
@@ -86,7 +86,7 @@ export const remove = mutation({
       .withIndex("by_dueno", (q) => q.eq("duenoId", id))
       .first();
     if (vehiculo) {
-      throw new Error(
+      throw new ConvexError(
         "No se puede eliminar: el dueño tiene vehículos asociados",
       );
     }

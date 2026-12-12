@@ -1,6 +1,6 @@
 import { mutation, query } from "./_generated/server";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import { tipoMantencion } from "./schema";
 import {
@@ -71,7 +71,7 @@ function categoriaGastoTaller(tipo: Doc<"mantenciones">["tipo"]): "cambio_aceite
 
 function validarEnteroNoNegativo(valor: number, campo: string) {
   if (!Number.isInteger(valor) || valor < 0) {
-    throw new Error(`El campo ${campo} debe ser un entero mayor o igual a 0`);
+    throw new ConvexError(`El campo ${campo} debe ser un entero mayor o igual a 0`);
   }
 }
 
@@ -82,17 +82,17 @@ function validarKilometrajeMantencion(
 ) {
   if (tipo === "cambio_aceite") {
     if (kilometraje === undefined) {
-      throw new Error(
+      throw new ConvexError(
         "Para cambio de aceite debes indicar el kilometraje actual",
       );
     }
     if (proximoKm === undefined) {
-      throw new Error(
+      throw new ConvexError(
         "Para cambio de aceite debes indicar en qué kilometraje toca el próximo cambio",
       );
     }
     if (proximoKm <= kilometraje) {
-      throw new Error(
+      throw new ConvexError(
         "El próximo cambio de aceite debe ser mayor al kilometraje actual",
       );
     }
@@ -103,7 +103,7 @@ function validarKilometrajeMantencion(
     proximoKm !== undefined &&
     proximoKm <= kilometraje
   ) {
-    throw new Error(
+    throw new ConvexError(
       "El próximo kilometraje debe ser mayor al kilometraje actual",
     );
   }
@@ -114,7 +114,7 @@ async function assertFotoExiste(
   fotoId: Id<"_storage">,
 ) {
   const meta = await ctx.db.system.get("_storage", fotoId);
-  if (!meta) throw new Error("La foto no existe en storage");
+  if (!meta) throw new ConvexError("La foto no existe en storage");
 }
 
 export const list = query({
@@ -155,11 +155,11 @@ export const list = query({
       rows.map(async (m) => {
         const veh = vehiculosById.get(m.vehiculoId);
         if (!veh) {
-          throw new Error("Vehículo o dueño no encontrado para la mantención");
+          throw new ConvexError("Vehículo o dueño no encontrado para la mantención");
         }
         const { dueno, ...vehiculo } = veh;
         if (!dueno) {
-          throw new Error("Vehículo o dueño no encontrado para la mantención");
+          throw new ConvexError("Vehículo o dueño no encontrado para la mantención");
         }
         const fotoUrl = m.fotoId ? await ctx.storage.getUrl(m.fotoId) : null;
         const gasto = m.gastoId ? await ctx.db.get("gastos", m.gastoId) : null;
@@ -200,7 +200,7 @@ export const create = mutation({
 
     const descripcion = args.descripcion.trim();
     if (!descripcion) {
-      throw new Error("La descripción es obligatoria");
+      throw new ConvexError("La descripción es obligatoria");
     }
 
     if (args.proximaFecha !== undefined) {
@@ -282,7 +282,7 @@ export const update = mutation({
   handler: async (ctx, { pin, actor, id, pagador, ...campos }) => {
     requirePin(pin);
     const mantencion = await ctx.db.get("mantenciones", id);
-    if (!mantencion) throw new Error("Mantención no encontrada");
+    if (!mantencion) throw new ConvexError("Mantención no encontrada");
 
     const patch: Partial<Omit<Doc<"mantenciones">, "_id" | "_creationTime">> = {};
 
@@ -300,7 +300,7 @@ export const update = mutation({
     if (campos.descripcion !== undefined) {
       const descripcion = campos.descripcion.trim();
       if (!descripcion) {
-        throw new Error("La descripción es obligatoria");
+        throw new ConvexError("La descripción es obligatoria");
       }
       patch.descripcion = descripcion;
     }
@@ -381,7 +381,7 @@ export const update = mutation({
       if (gasto.pagado) {
         // Ya liquidado: no se toca (la edición de Taller sigue), salvo que se quiera cambiar quién pagó
         if (cambiaPagador) {
-          throw new Error(
+          throw new ConvexError(
             `El gasto de este trabajo ya se le pagó a ${actual ?? "la empresa"}: no se puede cambiar quién pagó. ` +
               "Si hay que corregirlo, deshaz ese pago en Inicio → Historial de pagos",
           );
@@ -449,7 +449,7 @@ export const remove = mutation({
   handler: async (ctx, { pin, id }) => {
     requirePin(pin);
     const mantencion = await ctx.db.get("mantenciones", id);
-    if (!mantencion) throw new Error("Mantención no encontrada");
+    if (!mantencion) throw new ConvexError("Mantención no encontrada");
     await ctx.db.delete("mantenciones", id);
     const fotos = mantencion.fotoId ? [mantencion.fotoId] : [];
     // El gasto ligado se borra solo si aún no se pagó; si ya se pagó queda en Gastos
@@ -485,7 +485,7 @@ export const descartarFoto = mutation({
       .query("mantenciones")
       .withIndex("by_fotoId", (q) => q.eq("fotoId", fotoId))
       .first();
-    if (enUso) throw new Error("La foto está asociada a una mantención");
+    if (enUso) throw new ConvexError("La foto está asociada a una mantención");
     await borrarFotoSiHuerfana(ctx, fotoId);
     return null;
   },

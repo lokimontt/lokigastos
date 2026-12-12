@@ -200,10 +200,12 @@ export function Gastos({ preset }: Props) {
     }
   }
 
-  const onEliminar = async (id: Id<'gastos'>, montoG: number, cat: string) => {
+  const onEliminar = async (id: Id<'gastos'>, montoG: number, cat: string, aplicado?: number) => {
+    // Efectivo ya usado: lo que pagó vuelve a quedar pendiente
+    const usado = cat === 'efectivo' && aplicado ? ` Lo que pagó (${clp(aplicado)}) vuelve a quedar pendiente.` : ''
     const ok = await confirm({
       title: 'Eliminar gasto',
-      message: `Se eliminará el gasto de ${clp(montoG)} (${catInfo(cat).label}) y su foto. Esta acción no se puede deshacer.`,
+      message: `Se eliminará el gasto de ${clp(montoG)} (${catInfo(cat).label}) y su foto.${usado} Esta acción no se puede deshacer.`,
       confirmLabel: 'Eliminar',
       danger: true,
     })
@@ -219,9 +221,11 @@ export function Gastos({ preset }: Props) {
   // El efectivo se aplica solo (Inicio): aquí únicamente se puede reabrir uno
   // descontado con el sistema anterior (sin "aplicado").
   // Lo pagado por la empresa no se le debe a nadie: no hay nada que marcar.
-  const botonPagado = (g: { _id: Id<'gastos'>; pagado: boolean; categoria: string; aplicado?: number; pagadoPorEmpresa?: boolean }) => {
+  // Lo que pagó un efectivo automático no se desmarca: se elimina o corrige ese efectivo.
+  const botonPagado = (g: { _id: Id<'gastos'>; pagado: boolean; categoria: string; aplicado?: number; pagadoPorEmpresa?: boolean; cerradoPor: string | null }) => {
     if (g.pagadoPorEmpresa) return null
     if (g.categoria === 'efectivo' && (!g.pagado || (g.aplicado ?? 0) > 0)) return null
+    if (g.cerradoPor === 'efectivo') return null
     return (
       <button type="button" className={'btn btn-sm' + (g.pagado ? '' : ' btn-green')} onClick={() => togglePagado(g._id, !g.pagado)}>
         {g.pagado ? 'Desmarcar' : 'Pagado'}
@@ -316,7 +320,7 @@ export function Gastos({ preset }: Props) {
                 actions={
                   <>
                     {botonPagado(g)}
-                    <button type="button" className="btn btn-sm btn-danger" onClick={() => onEliminar(g._id, g.monto, g.categoria)}>
+                    <button type="button" className="btn btn-sm btn-danger" onClick={() => onEliminar(g._id, g.monto, g.categoria, g.aplicado)}>
                       Eliminar
                     </button>
                   </>
@@ -392,7 +396,7 @@ export function Gastos({ preset }: Props) {
                     <td>
                       <div className="actions-cell">
                         {botonPagado(g)}
-                        <button type="button" className="btn btn-sm btn-danger" onClick={() => onEliminar(g._id, g.monto, g.categoria)}>
+                        <button type="button" className="btn btn-sm btn-danger" onClick={() => onEliminar(g._id, g.monto, g.categoria, g.aplicado)}>
                           Eliminar
                         </button>
                       </div>
