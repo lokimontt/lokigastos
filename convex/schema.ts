@@ -202,11 +202,14 @@ export default defineSchema({
     avisarDiasAntes: v.number(), // días previos para activar alerta (ej: 30)
     completado: v.boolean(),
     notas: v.optional(v.string()),
+    // Foto del documento (permiso, revisión técnica, SOAP…); no la borra la retención de 90 días
+    fotoId: v.optional(v.id("_storage")),
     registradoPor: v.optional(v.string()),
   })
     .index("by_vehiculo", ["vehiculoId"])
     .index("by_completado_and_fechaVencimiento", ["completado", "fechaVencimiento"])
-    .index("by_vehiculo_and_completado", ["vehiculoId", "completado"]),
+    .index("by_vehiculo_and_completado", ["vehiculoId", "completado"])
+    .index("by_fotoId", ["fotoId"]),
 
   // Pagos de clientes que entraron a la empresa (tarjeta, factura o transferencia) por
   // un auto de un dueño: hay que transferirle el neto (bruto − IVA − Transbank si es

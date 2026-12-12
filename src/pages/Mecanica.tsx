@@ -97,6 +97,8 @@ export function Mecanica({ subtabInicial, subtabKey }: Props) {
   const actualizarVenc = usePinMutation(api.vencimientos.update)
   const renovarVenc = usePinMutation(api.vencimientos.renovar)
   const eliminarVenc = usePinMutation(api.vencimientos.remove)
+  const generarUploadUrlVenc = usePinMutation(api.vencimientos.generateUploadUrl)
+  const descartarFotoVenc = usePinMutation(api.vencimientos.descartarFoto)
 
   const crearMant = usePinMutation(api.mantenciones.create)
   const actualizarMant = usePinMutation(api.mantenciones.update)
@@ -116,7 +118,11 @@ export function Mecanica({ subtabInicial, subtabKey }: Props) {
   const [vFecha, setVFecha] = useState(hoyStr)
   const [vAvisar, setVAvisar] = useState(30)
   const [vNotas, setVNotas] = useState('')
-  const [vGuardando, setVGuardando] = useState(false)
+  const [vFoto, setVFoto] = useState<{ blob: Blob; url: string } | null>(null)
+  const [vFotoExistente, setVFotoExistente] = useState<string | null>(null)
+  const [vFotoQuitar, setVFotoQuitar] = useState(false)
+  const [vProcesandoFoto, setVProcesandoFoto] = useState(false)
+  const [vGuardando, setVGuardando] = useState<false | 'foto' | 'datos'>(false)
 
   // ---- estado formulario renovar vencimiento
   type VencItem = NonNullable<typeof vencimientos>[number]
@@ -163,6 +169,28 @@ export function Mecanica({ subtabInicial, subtabKey }: Props) {
   ]
 
   // ---- handlers vencimientos
+  const limpiarFotoVenc = useCallback(() => {
+    setVFoto((f) => {
+      if (f) URL.revokeObjectURL(f.url)
+      return null
+    })
+  }, [])
+
+  const onFotoVencFile = async (file: File) => {
+    setVProcesandoFoto(true)
+    try {
+      const blob = await comprimirImagen(file)
+      limpiarFotoVenc()
+      setVFoto({ blob, url: URL.createObjectURL(blob) })
+      setVFotoQuitar(false)
+    } catch (err) {
+      toast(errMsg(err), 'error')
+      limpiarFotoVenc()
+    } finally {
+      setVProcesandoFoto(false)
+    }
+  }
+
   const abrirNuevoVenc = () => {
     setVEditId(null)
     setVVehiculoId(fVehiculo || (activos.length === 1 ? (activos[0]._id as string) : ''))
@@ -171,6 +199,9 @@ export function Mecanica({ subtabInicial, subtabKey }: Props) {
     setVFecha(hoyStr)
     setVAvisar(tipoVencInfo('permiso_circulacion').defaultDiasAntes)
     setVNotas('')
+    limpiarFotoVenc()
+    setVFotoExistente(null)
+    setVFotoQuitar(false)
     setVencOpen(true)
   }
 
@@ -182,6 +213,9 @@ export function Mecanica({ subtabInicial, subtabKey }: Props) {
     setVFecha(v.fechaVencimiento)
     setVAvisar(v.avisarDiasAntes)
     setVNotas(v.notas ?? '')
+    limpiarFotoVenc()
+    setVFotoExistente(v.fotoUrl ?? null)
+    setVFotoQuitar(false)
     setVencOpen(true)
   }
 
@@ -212,8 +246,14 @@ export function Mecanica({ subtabInicial, subtabKey }: Props) {
       toast('Ingresa la fecha de vencimiento', 'error')
       return
     }
-    setVGuardando(true)
+    let uploadedFotoId: Id<'_storage'> | undefined
     try {
+      if (vFoto) {
+        setVGuardando('foto')
+        const url = await generarUploadUrlVenc()
+        uploadedFotoId = (await subirBlob(url, vFoto.blob)) as Id<'_storage'>
+      }
+      setVGuardando('datos')
       if (vEditId) {
         await actualizarVenc({
           id: vEditId,
@@ -223,6 +263,7 @@ export function Mecanica({ subtabInicial, subtabKey }: Props) {
           fechaVencimiento: vFecha,
           avisarDiasAntes: vAvisar,
           notas: vNotas.trim(),
+          fotoId: uploadedFotoId ?? (vFotoQuitar ? null : undefined),
         })
         toast('Vencimiento actualizado')
       } else {
@@ -233,12 +274,17 @@ export function Mecanica({ subtabInicial, subtabKey }: Props) {
           fechaVencimiento: vFecha,
           avisarDiasAntes: vAvisar,
           notas: vNotas.trim() || undefined,
+          fotoId: uploadedFotoId,
         })
         toast('Vencimiento registrado')
       }
+      limpiarFotoVenc()
+      setVFotoExistente(null)
+      setVFotoQuitar(false)
       setVencOpen(false)
     } catch (err) {
       toast(errMsg(err), 'error')
+      if (uploadedFotoId) descartarFotoVenc({ fotoId: uploadedFotoId }).catch(() => {})
     } finally {
       setVGuardando(false)
     }
@@ -290,7 +336,7 @@ export function Mecanica({ subtabInicial, subtabKey }: Props) {
   const onEliminarVenc = async (v: VencItem) => {
     const ok = await confirm({
       title: 'Eliminar vencimiento',
-      message: `Se eliminará "${vencimientoNombre(v.tipo, v.titulo)}" de ${v.vehiculo.patente}. Esta acción no se puede deshacer.`,
+      message: `Se eliminará "${vencimientoNombre(v.tipo, v.titulo)}" de ${v.vehiculo.patente}${v.fotoUrl ? ' y su foto adjunta' : ''}. Esta acción no se puede deshacer.`,
       confirmLabel: 'Eliminar',
       danger: true,
     })
@@ -498,6 +544,15 @@ export function Mecanica({ subtabInicial, subtabKey }: Props) {
   const vehsMant = vehiculosParaSelect(mVehiculoId)
   const usarChipsVehMant = vehsMant.length > 0 && vehsMant.length <= 8
 
+  const labelGuardarVenc =
+    vGuardando === 'foto'
+      ? 'Subiendo foto…'
+      : vGuardando === 'datos'
+        ? 'Guardando…'
+        : vEditId
+          ? 'Guardar cambios'
+          : 'Guardar vencimiento'
+
   const labelGuardarMant =
     mGuardando === 'foto'
       ? 'Subiendo foto…'
@@ -615,12 +670,26 @@ export function Mecanica({ subtabInicial, subtabKey }: Props) {
                       </button>
                       {abiertaFila && (
                         <div className="lrow-detail">
-                          <div className="lrow-meta">
-                            <span>{v.dueno.nombre}</span>
-                            <span>Aviso {v.avisarDiasAntes} días antes</span>
-                            {v.registradoPor && <span>Registró: {v.registradoPor}</span>}
+                          <div className="item-body">
+                            <div className="item-body-text">
+                              <div className="lrow-meta">
+                                <span>{v.dueno.nombre}</span>
+                                <span>Aviso {v.avisarDiasAntes} días antes</span>
+                                {v.registradoPor && <span>Registró: {v.registradoPor}</span>}
+                              </div>
+                              {v.notas && <div className="item-desc">{v.notas}</div>}
+                            </div>
+                            {v.fotoUrl && (
+                              <button
+                                type="button"
+                                className="thumb-btn"
+                                onClick={() => setFotoAbierta(v.fotoUrl)}
+                                aria-label="Ver foto del documento"
+                              >
+                                <img className="thumb" src={v.fotoUrl} alt="" loading="lazy" />
+                              </button>
+                            )}
                           </div>
-                          {v.notas && <div className="item-desc">{v.notas}</div>}
                           <div className="lrow-actions">
                             <button
                               type="button"
@@ -811,11 +880,11 @@ export function Mecanica({ subtabInicial, subtabKey }: Props) {
             className="btn btn-primary btn-lg btn-block"
             type="submit"
             form="form-vencimiento"
-            disabled={vGuardando}
-            aria-busy={vGuardando}
+            disabled={Boolean(vGuardando) || vProcesandoFoto}
+            aria-busy={Boolean(vGuardando)}
           >
             {vGuardando && <span className="spinner" aria-hidden="true" />}
-            {vGuardando ? 'Guardando…' : vEditId ? 'Guardar cambios' : 'Guardar vencimiento'}
+            {labelGuardarVenc}
           </button>
         }
       >
@@ -875,6 +944,33 @@ export function Mecanica({ subtabInicial, subtabKey }: Props) {
               value={String(vAvisar)}
               onChange={(val) => setVAvisar(Number(val))}
             />
+          </div>
+
+          <div className="field">
+            <label htmlFor="v-foto">Foto del documento (opcional)</label>
+            {vFotoExistente && !vFotoQuitar && !vFoto ? (
+              <div className="foto-preview-box">
+                <img className="foto-preview-lg" src={vFotoExistente} alt="Foto actual del documento" />
+                <div className="foto-preview-actions">
+                  <span className="muted">Foto guardada</span>
+                  <button type="button" className="btn btn-sm" onClick={() => setFotoAbierta(vFotoExistente)}>
+                    Ver
+                  </button>
+                  <button type="button" className="btn btn-sm btn-danger" onClick={() => setVFotoQuitar(true)}>
+                    Quitar / cambiar
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <FotoInput
+                id="v-foto"
+                foto={vFoto}
+                procesando={vProcesandoFoto}
+                onFile={onFotoVencFile}
+                onClear={limpiarFotoVenc}
+                hint="Permiso, revisión, SOAP o póliza"
+              />
+            )}
           </div>
 
           <div className="field">

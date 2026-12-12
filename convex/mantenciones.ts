@@ -1,10 +1,10 @@
 import { mutation, query } from "./_generated/server";
-import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { ConvexError, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import { tipoMantencion } from "./schema";
 import {
   actorDe,
+  assertFotoExiste,
   borrarFotoSiHuerfana,
   cargarVehiculosConDueno,
   getVehiculoOrThrow,
@@ -107,14 +107,6 @@ function validarKilometrajeMantencion(
       "El próximo kilometraje debe ser mayor al kilometraje actual",
     );
   }
-}
-
-async function assertFotoExiste(
-  ctx: QueryCtx | MutationCtx,
-  fotoId: Id<"_storage">,
-) {
-  const meta = await ctx.db.system.get("_storage", fotoId);
-  if (!meta) throw new ConvexError("La foto no existe en storage");
 }
 
 export const list = query({

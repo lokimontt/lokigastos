@@ -6,10 +6,12 @@ type Props = {
   procesando: boolean
   onFile: (file: File) => void
   onClear: () => void
+  /** Texto bajo el botón (por defecto, boleta o comprobante). */
+  hint?: string
 }
 
 /** Botón grande para tomar / elegir foto, con vista previa. */
-export function FotoInput({ id, foto, procesando, onFile, onClear }: Props) {
+export function FotoInput({ id, foto, procesando, onFile, onClear, hint = 'Boleta o comprobante (opcional)' }: Props) {
   const fileRef = useRef<HTMLInputElement>(null)
 
   const onChange = (e: ChangeEvent<HTMLInputElement>) => {
@@ -42,7 +44,7 @@ export function FotoInput({ id, foto, procesando, onFile, onClear }: Props) {
             <circle cx="12" cy="13" r="3.5" />
           </svg>
           <span>{procesando ? 'Procesando foto…' : 'Tomar foto / elegir'}</span>
-          <small id={id + '-hint'}>Boleta o comprobante (opcional)</small>
+          <small id={id + '-hint'}>{hint}</small>
         </button>
       )}
     </div>

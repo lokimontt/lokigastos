@@ -426,3 +426,132 @@ test("mantenciones.create, update y remove validan campos y limpian fotos en sto
   assert.deepEqual(f.deletedPhotos, [fotoLibre, foto1, foto2]);
   assert.equal(await f.db.get("mantenciones", id), null);
 });
+
+test("vencimientos: foto del documento en create/list/update/remove, renovar no la copia y no se borra una foto compartida", async () => {
+  const f = fixture();
+  const { vehiculoId } = await f.seedVehicle("PERM01");
+  const foto1 = f.putPhoto("storage_v1");
+  const foto2 = f.putPhoto("storage_v2");
+  const foto3 = f.putPhoto("storage_v3");
+  const fotoLibre = f.putPhoto("storage_v4");
+
+  await assert.rejects(
+    () =>
+      vencimientosMod.create._handler(f.ctx, {
+        pin: PIN,
+        vehiculoId,
+        tipo: "soap",
+        fechaVencimiento: "2027-03-31",
+        fotoId: "storage_inexistente",
+      }),
+    /La foto no existe/,
+  );
+
+  assert.equal(
+    await vencimientosMod.generateUploadUrl._handler(f.ctx, { pin: PIN }),
+    "https://upload.test/signed",
+  );
+
+  // create con foto -> list devuelve fotoUrl; sin foto -> null
+  const id = await vencimientosMod.create._handler(f.ctx, {
+    pin: PIN,
+    vehiculoId,
+    tipo: "permiso_circulacion",
+    fechaVencimiento: "2027-03-31",
+    fotoId: foto1,
+  });
+  const sinFotoId = await vencimientosMod.create._handler(f.ctx, {
+    pin: PIN,
+    vehiculoId,
+    tipo: "soap",
+    fechaVencimiento: "2027-03-31",
+  });
+  let listado = await vencimientosMod.list._handler(f.ctx, { pin: PIN, hoy: "2026-11-30" });
+  assert.equal(listado.find((v) => v._id === id).fotoUrl, "https://storage.test/storage_v1");
+  assert.equal(listado.find((v) => v._id === sinFotoId).fotoUrl, null);
+
+  // descartarFoto rechaza la foto en uso y borra una libre
+  await assert.rejects(
+    () => vencimientosMod.descartarFoto._handler(f.ctx, { pin: PIN, fotoId: foto1 }),
+    /asociada a un vencimiento/,
+  );
+  await vencimientosMod.descartarFoto._handler(f.ctx, { pin: PIN, fotoId: fotoLibre });
+  assert.deepEqual(f.deletedPhotos, [fotoLibre]);
+
+  // update sin fotoId no toca la foto
+  await vencimientosMod.update._handler(f.ctx, { pin: PIN, id, notas: "Pagado online" });
+  assert.equal((await f.db.get("vencimientos", id)).fotoId, foto1);
+  assert.deepEqual(f.deletedPhotos, [fotoLibre]);
+
+  // update reemplaza foto1 por foto2 -> borra foto1
+  await vencimientosMod.update._handler(f.ctx, { pin: PIN, id, fotoId: foto2 });
+  assert.equal((await f.db.get("vencimientos", id)).fotoId, foto2);
+  assert.deepEqual(f.deletedPhotos, [fotoLibre, foto1]);
+
+  // update con null quita la foto -> borra foto2
+  await vencimientosMod.update._handler(f.ctx, { pin: PIN, id, fotoId: null });
+  assert.equal((await f.db.get("vencimientos", id)).fotoId, undefined);
+  assert.deepEqual(f.deletedPhotos, [fotoLibre, foto1, foto2]);
+
+  // renovar: el nuevo periodo parte sin foto y el anterior conserva la suya
+  await vencimientosMod.update._handler(f.ctx, { pin: PIN, id, fotoId: foto3 });
+  const nuevoId = await vencimientosMod.renovar._handler(f.ctx, {
+    pin: PIN,
+    id,
+    nuevaFechaVencimiento: "2028-03-31",
+  });
+  const anterior = await f.db.get("vencimientos", id);
+  assert.equal(anterior.completado, true);
+  assert.equal(anterior.fotoId, foto3);
+  assert.equal((await f.db.get("vencimientos", nuevoId)).fotoId, undefined);
+  listado = await vencimientosMod.list._handler(f.ctx, { pin: PIN, hoy: "2026-11-30" });
+  assert.equal(listado.find((v) => v._id === nuevoId).fotoUrl, null);
+  assert.equal(listado.find((v) => v._id === id).fotoUrl, "https://storage.test/storage_v3");
+
+  // remove borra la foto
+  await vencimientosMod.remove._handler(f.ctx, { pin: PIN, id });
+  assert.equal(await f.db.get("vencimientos", id), null);
+  assert.deepEqual(f.deletedPhotos, [fotoLibre, foto1, foto2, foto3]);
+
+  // Foto compartida con una mantención: ni remove/update del vencimiento ni de la mantención la borran mientras otro la use
+  const compartida = f.putPhoto("storage_compartida");
+  const mantId = await f.db.insert("mantenciones", {
+    vehiculoId,
+    fecha: "2026-11-29",
+    tipo: "otro",
+    descripcion: "Revisión técnica",
+    fotoId: compartida,
+  });
+  const vencComp = await vencimientosMod.create._handler(f.ctx, {
+    pin: PIN,
+    vehiculoId,
+    tipo: "revision_tecnica",
+    fechaVencimiento: "2027-11-29",
+    fotoId: compartida,
+  });
+  const vencComp2 = await vencimientosMod.create._handler(f.ctx, {
+    pin: PIN,
+    vehiculoId,
+    tipo: "seguro",
+    fechaVencimiento: "2027-11-29",
+    fotoId: compartida,
+  });
+  await vencimientosMod.update._handler(f.ctx, { pin: PIN, id: vencComp, fotoId: null });
+  await vencimientosMod.remove._handler(f.ctx, { pin: PIN, id: vencComp2 });
+  assert.equal(f.storageFiles.has(compartida), true);
+
+  // La mantención ya no es la única dueña: al borrarla tampoco se borra si un vencimiento la usa
+  const vencComp3 = await vencimientosMod.create._handler(f.ctx, {
+    pin: PIN,
+    vehiculoId,
+    tipo: "seguro",
+    fechaVencimiento: "2027-12-29",
+    fotoId: compartida,
+  });
+  await mantencionesMod.remove._handler(f.ctx, { pin: PIN, id: mantId });
+  assert.equal(f.storageFiles.has(compartida), true);
+  // Último registro que la usa -> ahora sí se borra
+  await vencimientosMod.remove._handler(f.ctx, { pin: PIN, id: vencComp3 });
+  assert.equal(f.storageFiles.has(compartida), false);
+  assert.deepEqual(f.deletedPhotos, [fotoLibre, foto1, foto2, foto3, compartida]);
+});
