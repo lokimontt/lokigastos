@@ -1,11 +1,23 @@
 import { clp } from '../lib/format'
-import { desgloseCobro, MEDIO_LABEL, TASA_IVA, TASA_TRANSBANK, type CobroClienteValue, type MedioCliente } from '../lib/cobro'
+import {
+  desgloseCobro,
+  detalleDescuentos,
+  MEDIO_ABONO_LABEL,
+  MEDIO_LABEL,
+  TASA_IVA,
+  TASA_TRANSBANK,
+  type AbonoValue,
+  type CobroClienteValue,
+  type MedioAbono,
+  type MedioCliente,
+} from '../lib/cobro'
 import { opcionesPersonas } from '../lib/personas'
 import { Chips } from './Chips'
 import { MontoInput } from './MontoInput'
 
 const pct = (t: number) => (t * 100).toLocaleString('es-CL') + '%'
 const MEDIOS: Exclude<MedioCliente, 'sin'>[] = ['efectivo', 'tarjeta', 'factura']
+const MEDIOS_ABONO: MedioAbono[] = ['tarjeta', 'transferencia']
 
 /**
  * "¿Cómo pagó el cliente?" de un arriendo: tres botones que se marcan y desmarcan
@@ -17,17 +29,20 @@ export function CobroClienteFields({
   idPrefix,
   value,
   onChange,
+  label = '¿Cómo pagó el cliente?',
 }: {
   idPrefix: string
   value: CobroClienteValue
   onChange: (v: CobroClienteValue) => void
+  /** "¿Cómo pagó el resto?" cuando hubo abono. */
+  label?: string
 }) {
   const set = (parcial: Partial<CobroClienteValue>) => onChange({ ...value, ...parcial })
   const medio = value.medio
 
   return (
     <div className="field">
-      <label id={`${idPrefix}-label`}>¿Cómo pagó el cliente?</label>
+      <label id={`${idPrefix}-label`}>{label}</label>
       <div className="chips" role="group" aria-labelledby={`${idPrefix}-label`}>
         {MEDIOS.map((m) => {
           const activo = medio === m
@@ -52,6 +67,66 @@ export function CobroClienteFields({
         </div>
       )}
       {(medio === 'tarjeta' || medio === 'factura') && <CobroDesglose monto={Number(value.monto) || 0} medio={medio} />}
+    </div>
+  )
+}
+
+/**
+ * "¿Hubo abono?": adelanto que el cliente pagó antes a la empresa (Transbank o
+ * transferencia; con factura descuenta IVA). Desmarcado por defecto; marcado pide
+ * monto y fecha y muestra en una línea lo que va al dueño.
+ */
+export function AbonoFields({
+  idPrefix,
+  value,
+  onChange,
+}: {
+  idPrefix: string
+  value: AbonoValue
+  onChange: (v: AbonoValue) => void
+}) {
+  const set = (parcial: Partial<AbonoValue>) => onChange({ ...value, ...parcial })
+  const monto = Number(value.monto) || 0
+  const d = desgloseCobro(monto, value.medio, value.conFactura)
+  return (
+    <div className="field">
+      <label className="check-row">
+        <input type="checkbox" checked={value.activo} onChange={(e) => set({ activo: e.target.checked })} />
+        ¿Hubo abono?
+      </label>
+      {value.activo && (
+        <>
+          <div className="row" style={{ marginTop: 6 }}>
+            <div className="field" style={{ marginBottom: 0 }}>
+              <label htmlFor={`${idPrefix}-monto`}>Monto del abono</label>
+              <MontoInput id={`${idPrefix}-monto`} value={value.monto} onChange={(m) => set({ monto: m })} required />
+            </div>
+            <div className="field" style={{ marginBottom: 0 }}>
+              <label htmlFor={`${idPrefix}-fecha`}>Fecha del abono</label>
+              <input id={`${idPrefix}-fecha`} type="date" value={value.fecha} onChange={(e) => set({ fecha: e.target.value })} required />
+            </div>
+          </div>
+          <div className="chips" role="group" aria-label="Cómo pagó el abono" style={{ marginTop: 10 }}>
+            {MEDIOS_ABONO.map((m) => {
+              const activo = value.medio === m
+              return (
+                <button key={m} type="button" className={'chip' + (activo ? ' active' : '')} aria-pressed={activo} onClick={() => set({ medio: m })}>
+                  <span className="chip-label">{MEDIO_ABONO_LABEL[m]}</span>
+                </button>
+              )
+            })}
+          </div>
+          {value.medio === 'transferencia' && (
+            <label className="check-row">
+              <input type="checkbox" checked={value.conFactura} onChange={(e) => set({ conFactura: e.target.checked })} />
+              Con factura (descuenta IVA)
+            </label>
+          )}
+          <p className="abono-res" role="status" aria-live="polite">
+            Al dueño: <strong>{clp(d.neto)}</strong> <span className="muted">{detalleDescuentos(monto, d)}</span>
+          </p>
+        </>
+      )}
     </div>
   )
 }

@@ -7,6 +7,7 @@ import {
   cargarVehiculosConDueno,
   getVehiculoOrThrow,
   mesDe,
+  parseFechaUTC,
   pinArgs,
   requirePin,
   validarArriendo,
@@ -17,17 +18,23 @@ export const TASA_IVA = 0.19;
 /** Comisión Transbank fija (la más alta: tarjeta de crédito). */
 export const TASA_TRANSBANK = 0.028;
 
-export const medioCobro = v.union(v.literal("tarjeta"), v.literal("factura"));
-export type MedioCobro = "tarjeta" | "factura";
+export const medioCobro = v.union(
+  v.literal("tarjeta"),
+  v.literal("factura"),
+  v.literal("transferencia"),
+);
+export type MedioCobro = "tarjeta" | "factura" | "transferencia";
 
 /**
  * Desglose de un cobro:
- * - IVA = bruto − bruto/1,19 (el IVA va incluido en lo que pagó el cliente)
+ * - IVA = bruto − bruto/1,19 (el IVA va incluido en lo que pagó el cliente).
+ *   Tarjeta y factura siempre; transferencia solo si es con factura.
  * - Transbank = bruto × 2,8% (solo con tarjeta)
  * - Neto al dueño = bruto − IVA − Transbank
  */
-export function calcularCobro(monto: number, m: MedioCobro) {
-  const iva = Math.round(monto - monto / (1 + TASA_IVA));
+export function calcularCobro(monto: number, m: MedioCobro, conFactura = false) {
+  const conIva = m !== "transferencia" || conFactura;
+  const iva = conIva ? Math.round(monto - monto / (1 + TASA_IVA)) : 0;
   const transbank = m === "tarjeta" ? Math.round(monto * TASA_TRANSBANK) : 0;
   return { iva, transbank, neto: monto - iva - transbank };
 }
@@ -82,12 +89,30 @@ export function validarMontoCobro(monto: number) {
   }
 }
 
+/** Fecha de un cobro: YYYY-MM-DD y un día que exista (no 2026-02-31). */
+export function validarFechaCobro(fecha: string) {
+  const ts = parseFechaUTC(fecha);
+  if (new Date(ts).toISOString().slice(0, 10) !== fecha) {
+    throw new ConvexError(`Fecha inválida: "${fecha}"`);
+  }
+}
+
+/** Un abono del cliente se paga por Transbank (tarjeta) o por transferencia. */
+export function validarMedioAbono(medio: MedioCobro) {
+  if (medio === "factura") {
+    throw new ConvexError("Un abono es por Transbank o por transferencia");
+  }
+}
+
 export type NuevoCobro = {
   vehiculoId: Id<"vehiculos">;
   arriendoId?: Id<"arriendos">;
   fecha: string;
   medio: MedioCobro;
   monto: number;
+  /** Solo transferencia: con factura se descuenta el IVA. */
+  conFactura?: boolean;
+  esAbono?: boolean;
   descripcion?: string;
   actor?: string;
 };
@@ -98,14 +123,20 @@ export type NuevoCobro = {
  */
 export async function insertarCobro(ctx: MutationCtx, c: NuevoCobro): Promise<Id<"cobros">> {
   validarMontoCobro(c.monto);
+  validarFechaCobro(c.fecha);
+  if (c.esAbono) validarMedioAbono(c.medio);
+  // conFactura solo tiene sentido en una transferencia (tarjeta/factura ya llevan IVA)
+  const conFactura = c.medio === "transferencia" ? c.conFactura === true : undefined;
   return await ctx.db.insert("cobros", {
     vehiculoId: c.vehiculoId,
     arriendoId: c.arriendoId,
     fecha: c.fecha,
     mes: mesDe(c.fecha),
     medio: c.medio,
+    conFactura,
+    esAbono: c.esAbono ? true : undefined,
     monto: c.monto,
-    ...calcularCobro(c.monto, c.medio),
+    ...calcularCobro(c.monto, c.medio, conFactura),
     descripcion: c.descripcion?.trim() || undefined,
     transferido: false,
     registradoPor: actorDe(c.actor),
@@ -120,6 +151,10 @@ export const create = mutation({
     arriendoId: v.optional(v.id("arriendos")),
     fecha: v.string(),
     medio: medioCobro,
+    // Solo transferencia: con factura ⇒ descuenta IVA
+    conFactura: v.optional(v.boolean()),
+    // Abono (adelanto) del cliente: Transbank o transferencia, con su propia fecha
+    esAbono: v.optional(v.boolean()),
     monto: v.number(),
     descripcion: v.optional(v.string()),
   },

@@ -208,14 +208,19 @@ export default defineSchema({
     .index("by_completado_and_fechaVencimiento", ["completado", "fechaVencimiento"])
     .index("by_vehiculo_and_completado", ["vehiculoId", "completado"]),
 
-  // Pagos de clientes que entraron a la empresa (tarjeta o con factura) por un auto
-  // de un dueño: hay que transferirle el neto (bruto − IVA − Transbank si es tarjeta).
+  // Pagos de clientes que entraron a la empresa (tarjeta, factura o transferencia) por
+  // un auto de un dueño: hay que transferirle el neto (bruto − IVA − Transbank si es
+  // tarjeta; transferencia sin factura no descuenta nada, con factura solo IVA).
   // iva/transbank/neto se guardan al crear, así un cambio de tasa no altera la historia.
   cobros: defineTable({
     vehiculoId: v.id("vehiculos"),
     fecha: v.string(), // YYYY-MM-DD
     mes: v.string(), // YYYY-MM
-    medio: v.union(v.literal("tarjeta"), v.literal("factura")),
+    medio: v.union(v.literal("tarjeta"), v.literal("factura"), v.literal("transferencia")),
+    // Solo transferencia: con factura ⇒ se descuenta el IVA
+    conFactura: v.optional(v.boolean()),
+    // Abono (adelanto) del cliente antes del arriendo; fecha = cuándo lo pagó
+    esAbono: v.optional(v.boolean()),
     monto: v.number(), // bruto cobrado, CLP entero
     iva: v.number(),
     transbank: v.number(),

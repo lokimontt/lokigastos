@@ -16,20 +16,36 @@ import { Card, Empty, Loading, PagadoBadge, Patente, TableWrap } from '../compon
 import { PersonaFilter } from '../components/PersonaFilter'
 import { usePin } from '../lib/pin'
 import { opcionesPersonas, personaDe, textoRegistro } from '../lib/personas'
-import { COBRO_VACIO, descripcionEfectivoCliente, leerCobroCliente, MEDIO_LABEL, type CobroClienteValue } from '../lib/cobro'
-import { CobroClienteFields, RecibioEfectivoField } from '../components/CobroCliente'
+import {
+  abonoVacio,
+  COBRO_VACIO,
+  descripcionEfectivoCliente,
+  fechaDiaMes,
+  leerAbono,
+  leerCobroCliente,
+  MEDIO_LABEL,
+  medioLabel,
+  textoAbono,
+  type AbonoValue,
+  type CobroClienteValue,
+} from '../lib/cobro'
+import { AbonoFields, CobroClienteFields, RecibioEfectivoField } from '../components/CobroCliente'
 import { MasOpciones } from '../components/MasOpciones'
 
 type ArriendoRow = FunctionReturnType<typeof api.arriendos.list>[number]
 
-/** Pago del cliente de un arriendo, compacto: "Factura $120.000 → dueño $100.840 · Pendiente". */
+/**
+ * Pagos del cliente de un arriendo, una línea por pago:
+ * "Abono 10-12 · Transbank $100.000 → dueño $81.234 · Pendiente", "Efectivo $50.000".
+ */
 function PagoCliente({ a }: { a: ArriendoRow }) {
   if (a.cobros.length === 0 && a.efectivoCliente === 0) return null
   return (
     <div className="pago-cliente">
       {a.cobros.map((c) => (
         <span key={c._id}>
-          {MEDIO_LABEL[c.medio]} {clp(c.monto)} → dueño {clp(c.neto)} ·{' '}
+          {c.esAbono && `Abono ${fechaDiaMes(c.fecha)} · `}
+          {medioLabel(c)} {clp(c.monto)} → dueño {clp(c.neto)} ·{' '}
           <span className={c.transferido ? 'green' : 'amber'}>{c.transferido ? 'Transferido' : 'Pendiente'}</span>
         </span>
       ))}
@@ -37,8 +53,6 @@ function PagoCliente({ a }: { a: ArriendoRow }) {
     </div>
   )
 }
-
-const sinPagoCliente = (a: ArriendoRow) => a.cobros.length === 0 && a.efectivoCliente === 0
 
 type Props = {
   onAgregarGasto: (vehiculoId: Id<'vehiculos'>, arriendoId: Id<'arriendos'>) => void
@@ -73,9 +87,12 @@ export function Arriendos({ onAgregarGasto }: Props) {
   const [guardando, setGuardando] = useState(false)
   // Cómo pagó el cliente (al registrar el arriendo)
   const [cobro, setCobro] = useState<CobroClienteValue>(COBRO_VACIO)
+  // Abono previo del cliente (Transbank o transferencia)
+  const [abono, setAbono] = useState<AbonoValue>(abonoVacio)
   // "+ Cobro" de un arriendo ya registrado
   const [cobroDe, setCobroDe] = useState<ArriendoRow | null>(null)
   const [cobroExtra, setCobroExtra] = useState<CobroClienteValue>(COBRO_VACIO)
+  const [abonoExtra, setAbonoExtra] = useState<AbonoValue>(abonoVacio)
   const [guardandoCobro, setGuardandoCobro] = useState(false)
 
   const tarifaDia = config?.tarifaDia ?? 5000
@@ -91,6 +108,7 @@ export function Arriendos({ onAgregarGasto }: Props) {
     setDiasTxt('1')
     setPersona(perfil ?? '')
     setCobro(COBRO_VACIO)
+    setAbono(abonoVacio())
     setAbierto(true)
   }
 
@@ -125,6 +143,11 @@ export function Arriendos({ onAgregarGasto }: Props) {
       toast(pago, 'error')
       return
     }
+    const ab = leerAbono(abono)
+    if (typeof ab === 'string') {
+      toast(ab, 'error')
+      return
+    }
     setGuardando(true)
     try {
       await crear({
@@ -134,13 +157,16 @@ export function Arriendos({ onAgregarGasto }: Props) {
         notas: notas.trim() || undefined,
         persona,
         cobro: pago ?? undefined,
+        abono: ab ?? undefined,
       })
       toast(
         `Arriendo registrado — ${dias} día${dias === 1 ? '' : 's'}, comisión ${clp(comision)}` +
+          (ab ? ` · ${textoAbono(ab)}` : '') +
           (pago ? ` · ${MEDIO_LABEL[pago.medio]} ${clp(pago.monto)}` : ''),
       )
       setNotas('')
       setCobro(COBRO_VACIO)
+      setAbono(abonoVacio())
       setAbierto(false)
     } catch (err) {
       toast(errMsg(err), 'error')
@@ -160,6 +186,7 @@ export function Arriendos({ onAgregarGasto }: Props) {
 
   const abrirCobro = (a: ArriendoRow) => {
     setCobroExtra(COBRO_VACIO)
+    setAbonoExtra(abonoVacio())
     setCobroDe(a)
   }
 
@@ -172,10 +199,27 @@ export function Arriendos({ onAgregarGasto }: Props) {
     if (guardandoCobro || !cobroDe) return
     const pago = leerCobroCliente(cobroExtra, personaDe(cobroDe))
     if (typeof pago === 'string') return toast(pago, 'error')
-    if (pago === null) return toast('Elige cómo pagó el cliente', 'error')
+    const ab = leerAbono(abonoExtra)
+    if (typeof ab === 'string') return toast(ab, 'error')
+    if (pago === null && ab === null) return toast('Elige cómo pagó el cliente o marca "¿Hubo abono?"', 'error')
     setGuardandoCobro(true)
+    // Abono y pago son dos registros: si el segundo falla, se avisa que el primero quedó
+    const hechos: string[] = []
     try {
-      if (pago.medio === 'efectivo') {
+      if (ab) {
+        await crearCobro({
+          vehiculoId: cobroDe.vehiculoId,
+          arriendoId: cobroDe._id,
+          fecha: ab.fecha,
+          medio: ab.medio,
+          conFactura: ab.conFactura,
+          esAbono: true,
+          monto: ab.monto,
+          descripcion: cobroDe.cliente,
+        })
+        hechos.push(textoAbono(ab))
+      }
+      if (pago?.medio === 'efectivo') {
         await crearGasto({
           vehiculoId: cobroDe.vehiculoId,
           arriendoId: cobroDe._id,
@@ -185,8 +229,8 @@ export function Arriendos({ onAgregarGasto }: Props) {
           descripcion: descripcionEfectivoCliente(cobroDe.cliente),
           pagador: pago.recibio,
         })
-        toast(`Efectivo registrado — ${clp(pago.monto)} recibió ${pago.recibio}`)
-      } else {
+        hechos.push(`Efectivo ${clp(pago.monto)} recibió ${pago.recibio}`)
+      } else if (pago) {
         await crearCobro({
           vehiculoId: cobroDe.vehiculoId,
           arriendoId: cobroDe._id,
@@ -195,11 +239,18 @@ export function Arriendos({ onAgregarGasto }: Props) {
           monto: pago.monto,
           descripcion: cobroDe.cliente,
         })
-        toast(`Cobro registrado — ${MEDIO_LABEL[pago.medio]} ${clp(pago.monto)}`)
+        hechos.push(`${MEDIO_LABEL[pago.medio]} ${clp(pago.monto)}`)
       }
+      toast(`Cobro registrado — ${hechos.join(' · ')}`)
       setCobroDe(null)
     } catch (err) {
-      toast(errMsg(err), 'error')
+      if (hechos.length > 0) {
+        // El abono quedó guardado: no repetirlo al reintentar
+        setAbonoExtra(abonoVacio())
+        toast(`${hechos.join(' · ')} quedó registrado, pero el pago falló: ${errMsg(err)}`, 'error')
+      } else {
+        toast(errMsg(err), 'error')
+      }
     } finally {
       setGuardandoCobro(false)
     }
@@ -208,7 +259,7 @@ export function Arriendos({ onAgregarGasto }: Props) {
   const onEliminar = async (id: Id<'arriendos'>, patente: string) => {
     const ok = await confirm({
       title: 'Eliminar arriendo',
-      message: `Se eliminará el arriendo de ${patente}. Los gastos ligados a esta entrega quedarán como gastos del vehículo. Los cobros con tarjeta o factura aún no transferidos se eliminan; los ya transferidos se mantienen.`,
+      message: `Se eliminará el arriendo de ${patente}. Los gastos ligados a esta entrega quedarán como gastos del vehículo. Los cobros y abonos con tarjeta, factura o transferencia aún no transferidos se eliminan; los ya transferidos se mantienen.`,
       confirmLabel: 'Eliminar',
       danger: true,
     })
@@ -272,11 +323,9 @@ export function Arriendos({ onAgregarGasto }: Props) {
                       <button type="button" className="btn btn-sm" onClick={() => onAgregarGasto(a.vehiculoId, a._id)}>
                         + Gasto
                       </button>
-                      {sinPagoCliente(a) && (
-                        <button type="button" className="btn btn-sm" onClick={() => abrirCobro(a)}>
-                          + Cobro
-                        </button>
-                      )}
+                      <button type="button" className="btn btn-sm" onClick={() => abrirCobro(a)}>
+                        + Cobro
+                      </button>
                       {a.cerradoPor !== 'efectivo' && (
                         <button type="button" className={'btn btn-sm' + (a.pagado ? '' : ' btn-green')} onClick={() => togglePagado(a._id, !a.pagado)}>
                           {a.pagado ? 'Desmarcar' : 'Pagado'}
@@ -358,11 +407,9 @@ export function Arriendos({ onAgregarGasto }: Props) {
                           <button type="button" className="btn btn-sm" onClick={() => onAgregarGasto(a.vehiculoId, a._id)} title="Agregar gasto de esta entrega">
                             + Gasto
                           </button>
-                          {sinPagoCliente(a) && (
-                            <button type="button" className="btn btn-sm" onClick={() => abrirCobro(a)} title="Registrar cómo pagó el cliente">
-                              + Cobro
-                            </button>
-                          )}
+                          <button type="button" className="btn btn-sm" onClick={() => abrirCobro(a)} title="Registrar un pago o abono del cliente">
+                            + Cobro
+                          </button>
                           {a.cerradoPor !== 'efectivo' && (
                             <button type="button" className={'btn btn-sm' + (a.pagado ? '' : ' btn-green')} onClick={() => togglePagado(a._id, !a.pagado)}>
                               {a.pagado ? 'Desmarcar' : 'Pagado'}
@@ -453,7 +500,13 @@ export function Arriendos({ onAgregarGasto }: Props) {
             </div>
           </div>
 
-          <CobroClienteFields idPrefix="arr-cobro" value={cobro} onChange={setCobro} />
+          <CobroClienteFields
+            idPrefix="arr-cobro"
+            value={cobro}
+            onChange={setCobro}
+            label={abono.activo ? '¿Cómo pagó el resto?' : undefined}
+          />
+          <AbonoFields idPrefix="arr-abono" value={abono} onChange={setAbono} />
 
           <MasOpciones resumen={persona ? `Entregó ${persona}` : undefined}>
             <div className="field">
@@ -497,7 +550,13 @@ export function Arriendos({ onAgregarGasto }: Props) {
               <Patente p={cobroDe.vehiculo.patente} /> {cobroDe.dueno.nombre} · {fechaCorta(cobroDe.inicio)} → {fechaCorta(cobroDe.termino)}
               {cobroDe.cliente && <> · {cobroDe.cliente}</>}
             </p>
-            <CobroClienteFields idPrefix="cobro-arr" value={cobroExtra} onChange={setCobroExtra} />
+            <CobroClienteFields
+              idPrefix="cobro-arr"
+              value={cobroExtra}
+              onChange={setCobroExtra}
+              label={abonoExtra.activo ? '¿Cómo pagó el resto?' : undefined}
+            />
+            <AbonoFields idPrefix="cobro-arr-abono" value={abonoExtra} onChange={setAbonoExtra} />
             {cobroExtra.medio === 'efectivo' && (
               <MasOpciones resumen={`Recibió ${cobroExtra.recibio || personaDe(cobroDe)}`}>
                 <RecibioEfectivoField
