@@ -222,11 +222,14 @@ export default defineSchema({
     neto: v.number(), // a transferir al dueño
     descripcion: v.optional(v.string()),
     transferido: v.boolean(),
+    // Arriendo en que se cobró (se registra junto con el arriendo o con "+ Cobro")
+    arriendoId: v.optional(v.id("arriendos")),
     registradoPor: v.optional(v.string()),
   })
     .index("by_vehiculo", ["vehiculoId"])
     .index("by_mes", ["mes"])
-    .index("by_transferido", ["transferido"]),
+    .index("by_transferido", ["transferido"])
+    .index("by_arriendo", ["arriendoId"]),
 
   // Historial de pagos a las personas (una fila por persona y evento):
   // - transferencia: la empresa le pagó (monto = lo transferido, ya descontado el crédito usado)
