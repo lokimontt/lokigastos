@@ -22,11 +22,13 @@ import { formatMonto, parseMonto } from '../lib/monto'
 import { useConfirm } from '../lib/confirm'
 import { FotoModal } from '../components/FotoModal'
 import { BottomSheet } from '../components/BottomSheet'
+import { MasOpciones } from '../components/MasOpciones'
 import { Chips } from '../components/Chips'
 import { MontoInput } from '../components/MontoInput'
 import { FotoInput } from '../components/FotoInput'
 import { Empty, Loading, Patente } from '../components/Ui'
-import { EMPRESA, EMPRESA_LABEL, opcionesPersonas } from '../lib/personas'
+import { EMPRESA, EMPRESA_LABEL, opcionesPersonas, textoRegistro } from '../lib/personas'
+import { usePin } from '../lib/pin'
 
 type Subtab = 'alarmas' | 'historial'
 
@@ -53,6 +55,10 @@ export function Mecanica({ subtabInicial, subtabKey }: Props) {
   const toast = useToast()
   const confirm = useConfirm()
   const [hoyStr] = useState(() => hoy())
+  const { perfil } = usePin()
+  // Una sola línea: quién registró y, si pagó una persona (lo normal es la empresa), quién
+  const registroMant = (m: { registradoPor?: string; pagador?: { persona: string } | null }) =>
+    textoRegistro({ registro: m.registradoPor, verbo: 'Pagó', quien: m.pagador?.persona, perfil, quienSiempre: true })
 
   // ---- secciones desplegables (se abre la pedida al navegar desde Resumen → Alertas)
   const [abierto, setAbierto] = useState<Record<Subtab, boolean>>(() => ({
@@ -759,17 +765,7 @@ export function Mecanica({ subtabInicial, subtabKey }: Props) {
                                 <span>{m.dueno.nombre}</span>
                               </div>
                               {m.notas && <div className="item-desc">{m.notas}</div>}
-                              {(m.registradoPor || m.pagador) && (
-                                <div className="registro">
-                                  {[
-                                    m.registradoPor && `Registró: ${m.registradoPor}`,
-                                    m.pagador &&
-                                      `Pagó: ${m.pagador.persona} (${m.pagador.pagado ? 'ya se le pagó' : 'pendiente en Gastos'})`,
-                                  ]
-                                    .filter(Boolean)
-                                    .join(' · ')}
-                                </div>
-                              )}
+                              {registroMant(m) && <div className="registro">{registroMant(m)}</div>}
                             </div>
                             {m.fotoUrl && (
                               <button
@@ -1053,32 +1049,34 @@ export function Mecanica({ subtabInicial, subtabKey }: Props) {
           </div>
 
           {mCostoNum !== undefined && mCostoNum > 0 && (
-            <div className="field">
-              <label>¿Quién pagó?</label>
-              {personas === undefined ? (
-                <Loading rows={1} />
-              ) : (
-                <Chips
-                  ariaLabel="Quién pagó el trabajo"
-                  options={[
-                    { value: EMPRESA, label: EMPRESA_LABEL, disabled: mPagadorFijo && mPagador !== EMPRESA },
-                    ...opcionesPersonas(
-                      (personas ?? []).filter((p) => p.activo).map((p) => p.nombre),
-                      mPagador,
-                    ).map((o) => ({ ...o, disabled: mPagadorFijo && o.value !== mPagador })),
-                  ]}
-                  value={mPagador}
-                  onChange={setMPagador}
-                />
-              )}
-              <p className="hint">
-                {mPagadorFijo
-                  ? `Ya se le pagó a ${mPagador}: no se puede cambiar quién pagó.`
-                  : mPagador === EMPRESA
-                    ? 'Lo pagó la empresa o el dueño: no queda deuda con nadie.'
-                    : `Queda también en Gastos y se le debe a ${mPagador} hasta que se le pague.`}
-              </p>
-            </div>
+            <MasOpciones resumen={`Pagó ${mPagador === EMPRESA ? EMPRESA_LABEL : mPagador}`}>
+              <div className="field">
+                <label>¿Quién pagó?</label>
+                {personas === undefined ? (
+                  <Loading rows={1} />
+                ) : (
+                  <Chips
+                    ariaLabel="Quién pagó el trabajo"
+                    options={[
+                      { value: EMPRESA, label: EMPRESA_LABEL, disabled: mPagadorFijo && mPagador !== EMPRESA },
+                      ...opcionesPersonas(
+                        (personas ?? []).filter((p) => p.activo).map((p) => p.nombre),
+                        mPagador,
+                      ).map((o) => ({ ...o, disabled: mPagadorFijo && o.value !== mPagador })),
+                    ]}
+                    value={mPagador}
+                    onChange={setMPagador}
+                  />
+                )}
+                {(mPagadorFijo || mPagador !== EMPRESA) && (
+                  <p className="hint">
+                    {mPagadorFijo
+                      ? `Ya se le pagó a ${mPagador}: no se puede cambiar.`
+                      : `Queda en Gastos: se le debe a ${mPagador}.`}
+                  </p>
+                )}
+              </div>
+            </MasOpciones>
           )}
 
           <div className="row">

@@ -1,85 +1,84 @@
 import { clp } from '../lib/format'
-import { desgloseCobro, TASA_IVA, TASA_TRANSBANK, type CobroClienteValue, type MedioCliente } from '../lib/cobro'
+import { desgloseCobro, MEDIO_LABEL, TASA_IVA, TASA_TRANSBANK, type CobroClienteValue, type MedioCliente } from '../lib/cobro'
 import { opcionesPersonas } from '../lib/personas'
 import { Chips } from './Chips'
 import { MontoInput } from './MontoInput'
 
 const pct = (t: number) => (t * 100).toLocaleString('es-CL') + '%'
+const MEDIOS: Exclude<MedioCliente, 'sin'>[] = ['efectivo', 'tarjeta', 'factura']
 
 /**
- * "¿Cómo pagó el cliente?" de un arriendo: efectivo (lo recibió una persona) o
- * tarjeta/factura (entró a la empresa; al dueño se le transfiere el neto).
- * Se usa al registrar el arriendo y en "+ Cobro" de un arriendo ya registrado.
+ * "¿Cómo pagó el cliente?" de un arriendo: tres botones que se marcan y desmarcan
+ * (ninguno = no se registra). Con uno marcado se pide el monto y, con tarjeta o
+ * factura, se muestra lo que se le transfiere al dueño. Quién recibió el efectivo
+ * va aparte (RecibioEfectivoField, dentro de "Más opciones").
  */
 export function CobroClienteFields({
   idPrefix,
   value,
   onChange,
-  personas,
-  personaDefault,
-  permitirSin = true,
 }: {
   idPrefix: string
   value: CobroClienteValue
   onChange: (v: CobroClienteValue) => void
-  /** Personas activas (para quién recibió el efectivo). */
-  personas: string[] | undefined
-  /** Quien hizo la entrega: recibe el efectivo si no se elige otra persona. */
-  personaDefault: string
-  /** Mostrar "Sin registrar" (al registrar el arriendo). */
-  permitirSin?: boolean
 }) {
   const set = (parcial: Partial<CobroClienteValue>) => onChange({ ...value, ...parcial })
-  const montoNum = Number(value.monto) || 0
-  const recibio = value.recibio || personaDefault
   const medio = value.medio
 
   return (
     <div className="field">
-      <label>¿Cómo pagó el cliente?</label>
-      <Chips
-        ariaLabel="Cómo pagó el cliente"
-        options={[
-          ...(permitirSin ? [{ value: 'sin' as MedioCliente, label: 'Sin registrar' }] : []),
-          { value: 'efectivo' as MedioCliente, label: 'Efectivo' },
-          { value: 'tarjeta' as MedioCliente, label: 'Tarjeta', sub: 'IVA + Transbank' },
-          { value: 'factura' as MedioCliente, label: 'Factura', sub: 'solo IVA' },
-        ]}
-        value={medio}
-        onChange={(m) => set({ medio: m })}
-      />
+      <label id={`${idPrefix}-label`}>¿Cómo pagó el cliente?</label>
+      <div className="chips" role="group" aria-labelledby={`${idPrefix}-label`}>
+        {MEDIOS.map((m) => {
+          const activo = medio === m
+          return (
+            <button
+              key={m}
+              type="button"
+              className={'chip' + (activo ? ' active' : '')}
+              aria-pressed={activo}
+              onClick={() => set({ medio: activo ? 'sin' : m })}
+            >
+              <span className="chip-label">{MEDIO_LABEL[m]}</span>
+            </button>
+          )
+        })}
+      </div>
 
-      {(medio === 'tarjeta' || medio === 'factura') && (
-        <>
-          <div className="field" style={{ marginTop: 12 }}>
-            <label htmlFor={`${idPrefix}-monto`}>Monto cobrado al cliente</label>
-            <MontoInput id={`${idPrefix}-monto`} value={value.monto} onChange={(monto) => set({ monto })} required />
-          </div>
-          <CobroDesglose monto={montoNum} medio={medio} />
-        </>
+      {medio !== 'sin' && (
+        <div className="field" style={{ marginTop: 12, marginBottom: 0 }}>
+          <label htmlFor={`${idPrefix}-monto`}>Monto</label>
+          <MontoInput id={`${idPrefix}-monto`} value={value.monto} onChange={(monto) => set({ monto })} required />
+        </div>
       )}
+      {(medio === 'tarjeta' || medio === 'factura') && <CobroDesglose monto={Number(value.monto) || 0} medio={medio} />}
+    </div>
+  )
+}
 
-      {medio === 'efectivo' && (
-        <>
-          <div className="field" style={{ marginTop: 12 }}>
-            <label htmlFor={`${idPrefix}-monto`}>Efectivo recibido</label>
-            <MontoInput id={`${idPrefix}-monto`} value={value.monto} onChange={(monto) => set({ monto })} required />
-          </div>
-          <div className="field">
-            <label>¿Quién lo recibió?</label>
-            {personas !== undefined && (
-              <Chips
-                ariaLabel="Quién recibió el efectivo"
-                options={opcionesPersonas(personas, recibio || null)}
-                value={recibio || null}
-                onChange={(r) => set({ recibio: r })}
-              />
-            )}
-            <p className="hint">
-              Paga lo que se le debe a {recibio || 'esa persona'}; si sobra, lo debe entregar al dueño del auto.
-            </p>
-          </div>
-        </>
+/** Quién recibió el efectivo del cliente (por defecto, quien hizo la entrega). */
+export function RecibioEfectivoField({
+  value,
+  onChange,
+  personas,
+  personaDefault,
+}: {
+  value: CobroClienteValue
+  onChange: (v: CobroClienteValue) => void
+  personas: string[] | undefined
+  personaDefault: string
+}) {
+  const recibio = value.recibio || personaDefault
+  return (
+    <div className="field">
+      <label>¿Quién recibió el efectivo?</label>
+      {personas !== undefined && (
+        <Chips
+          ariaLabel="Quién recibió el efectivo"
+          options={opcionesPersonas(personas, recibio || null)}
+          value={recibio || null}
+          onChange={(r) => onChange({ ...value, recibio: r })}
+        />
       )}
     </div>
   )
@@ -89,7 +88,7 @@ export function CobroClienteFields({
 function CobroDesglose({ monto, medio }: { monto: number; medio: 'tarjeta' | 'factura' }) {
   const d = desgloseCobro(monto, medio)
   return (
-    <div className="comision-box" role="status" aria-live="polite">
+    <div className="comision-box" role="status" aria-live="polite" style={{ marginTop: 10 }}>
       <div className="comision-label">A transferir al dueño</div>
       <div className="comision-value">{clp(d.neto)}</div>
       <div className="comision-detalle">

@@ -17,39 +17,30 @@ import { MontoInput } from '../components/MontoInput'
 import { ItemCard, ItemMeta, ItemStats } from '../components/ItemCard'
 import { Card, Empty, Loading, Patente, TableWrap } from '../components/Ui'
 import { Transferencias } from '../components/Transferencias'
+import { MasOpciones } from '../components/MasOpciones'
 
 type Props = {
   onVerAlertas?: () => void
 }
 
-type Vista = 'pendiente' | 'historial'
-
+/**
+ * Inicio. Una sola regla a la vista: cada persona tiene un saldo (se le debe o
+ * tiene de más). El detalle por vehículo, por categoría y el historial quedan
+ * plegados, con su propio filtro de mes.
+ */
 export function Resumen({ onVerAlertas }: Props) {
   const isMobile = useIsMobile()
   const [mes, setMes] = useState('')
-  const [vista, setVista] = useState<Vista>('pendiente')
   const [hoyStr] = useState(() => hoy())
   const alertas = usePinQuery(api.vencimientos.alertasResumen, { hoy: hoyStr })
-  const periodo = mes ? mesLabel(mes) : 'todo el período'
+  // Saldos siempre totales (todos los meses)
+  const r = usePinQuery(api.reportes.pendientes, {})
 
   const visibles = alertas ? alertas.urgentes.slice(0, 5) : []
   const restantes = alertas ? Math.max(0, alertas.totalAlertas - visibles.length) : 0
 
   return (
     <>
-      <div className="filter-stack">
-        <Chips
-          ariaLabel="Vista"
-          options={[
-            { value: 'pendiente' as Vista, label: 'Por pagar' },
-            { value: 'historial' as Vista, label: 'Historial de pagos' },
-          ]}
-          value={vista}
-          onChange={setVista}
-        />
-        <MesFilter value={mes} onChange={setMes} />
-      </div>
-
       {alertas && alertas.totalAlertas > 0 && (
         <section
           className={'alert-banner' + (alertas.vencidos > 0 ? '' : ' warn')}
@@ -90,10 +81,35 @@ export function Resumen({ onVerAlertas }: Props) {
         </section>
       )}
 
-      {vista === 'pendiente' ? (
-        <PorPagar mes={mes} periodo={periodo} isMobile={isMobile} />
+      {r === undefined ? (
+        <Loading rows={4} />
       ) : (
-        <Historial mes={mes} periodo={periodo} />
+        <>
+          <div className="metric-grid">
+            <div className="metric destacada">
+              <div className="metric-label">Por pagar</div>
+              <div className="metric-value">{r.porPagar > 0 ? clp(r.porPagar) : 'Todo pagado ✓'}</div>
+            </div>
+          </div>
+
+          {r.porPersona.length > 0 && <PorPersona personas={r.porPersona} />}
+
+          <Transferencias mes="" periodo="todo el período" />
+
+          {r.porVehiculo.length > 0 && (
+            <MasOpciones variant="card" label="Detalle por vehículo">
+              <DetalleVehiculos mes={mes} setMes={setMes} isMobile={isMobile} />
+            </MasOpciones>
+          )}
+          {r.porCategoria.length > 0 && (
+            <MasOpciones variant="card" label="Gastos por categoría">
+              <PorCategoria mes={mes} setMes={setMes} />
+            </MasOpciones>
+          )}
+          <MasOpciones variant="card" label="Historial de pagos">
+            <Historial mes={mes} setMes={setMes} />
+          </MasOpciones>
+        </>
       )}
     </>
   )
@@ -102,84 +118,59 @@ export function Resumen({ onVerAlertas }: Props) {
 type Pendientes = FunctionReturnType<typeof api.reportes.pendientes>
 type PersonaRow = Pendientes['porPersona'][number]
 type VehRow = Pendientes['porVehiculo'][number]
+type FiltroMes = { mes: string; setMes: (m: string) => void }
 
-/** Inicio "Por pagar": solo lo abierto; nada pagado aparece ni suma. */
-function PorPagar({ mes, periodo, isMobile }: { mes: string; periodo: string; isMobile: boolean }) {
+const periodoDe = (mes: string) => (mes ? mesLabel(mes) : 'todo el período')
+
+/** Detalle plegado: lo pendiente por vehículo (con filtro de mes y dueño). */
+function DetalleVehiculos({ mes, setMes, isMobile }: FiltroMes & { isMobile: boolean }) {
   const r = usePinQuery(api.reportes.pendientes, { mes: mes || undefined })
-
-  if (r === undefined) return <Loading rows={5} />
-
-  const nada = r.porPersona.length === 0 && r.porVehiculo.length === 0
-  const desglose = [
-    r.comisionDias > 0 && `Comisión días ${clp(r.comisionDias)}`,
-    r.lavado > 0 && `Lavados ${clp(r.lavado)}`,
-    r.gastos > 0 && `Gastos ${clp(r.gastos)}`,
-    r.creditoDescontado > 0 && `Abono/efectivo a favor −${clp(r.creditoDescontado)}`,
-  ].filter(Boolean)
-
   return (
     <>
-      <div className="metric-grid">
-        <div className="metric destacada">
-          <div className="metric-label">Por pagar{mes ? ' · ' + periodo : ''}</div>
-          {nada ? (
-            <>
-              <div className="metric-value">Todo pagado ✓</div>
-              <div className="metric-sub">{mes ? 'No queda nada pendiente de ' + periodo + '.' : 'No queda nada pendiente.'}</div>
-            </>
-          ) : (
-            <>
-              <div className="metric-value">{r.porPagar > 0 ? clp(r.porPagar) : 'Nada ✓'}</div>
-              {desglose.length > 0 && <div className="metric-sub">{desglose.join(' · ')}</div>}
-              {mes && r.bruto > 0 && (
-                <div className="metric-sub">Monto bruto del mes: el abono o efectivo a favor se descuenta en cada persona.</div>
-              )}
-              {r.totalEntregar > 0 && (
-                <div className="metric-pending">
-                  <span className="badge badge-red">Efectivo por entregar a dueños {clp(r.totalEntregar)}</span>
-                </div>
-              )}
-            </>
-          )}
-        </div>
-        {r.bruto > 0 && (
-          <>
-            <div className="metric">
-              <div className="metric-label">Días por pagar</div>
-              <div className="metric-value">{r.dias}</div>
-              <div className="metric-sub">
-                {r.entregas} entrega{r.entregas === 1 ? '' : 's'}
-              </div>
-            </div>
-            <div className="metric">
-              <div className="metric-label">Gastos por pagar</div>
-              <div className="metric-value">{clp(r.gastos)}</div>
-            </div>
-          </>
-        )}
+      <div className="filter-stack">
+        <MesFilter value={mes} onChange={setMes} />
       </div>
-
-      {r.porPersona.length > 0 && <PorPersona personas={r.porPersona} />}
-
-      {r.porCategoria.length > 0 && (
-        <Card title="Por pagar por categoría" className="card-compact">
-          <BarChart data={r.porCategoria} />
-        </Card>
+      {r === undefined ? (
+        <Loading rows={3} />
+      ) : r.porVehiculo.length === 0 ? (
+        <Empty icon="✓">Nada pendiente en {periodoDe(mes)}</Empty>
+      ) : (
+        <PorVehiculo r={r} mes={mes} periodo={periodoDe(mes)} isMobile={isMobile} />
       )}
-
-      {r.porVehiculo.length > 0 && <PorVehiculo r={r} mes={mes} periodo={periodo} isMobile={isMobile} />}
-
-      <Transferencias mes={mes} periodo={periodo} />
     </>
   )
 }
+
+function PorCategoria({ mes, setMes }: FiltroMes) {
+  const r = usePinQuery(api.reportes.pendientes, { mes: mes || undefined })
+  return (
+    <>
+      <div className="filter-stack">
+        <MesFilter value={mes} onChange={setMes} />
+      </div>
+      {r === undefined ? (
+        <Loading rows={3} />
+      ) : r.porCategoria.length === 0 ? (
+        <Empty icon="✓">Sin gastos por pagar en {periodoDe(mes)}</Empty>
+      ) : (
+        <BarChart data={r.porCategoria} />
+      )}
+    </>
+  )
+}
+
+/** Dueños a los que la persona les puede entregar el efectivo que le sobra. */
+const entregables = (p: PersonaRow) => p.entregar.filter((e) => e.duenoId)
 
 function PorPersona({ personas }: { personas: PersonaRow[] }) {
   const toast = useToast()
   const confirm = useConfirm()
   const abonar = usePinMutation(api.pagos.abonar)
   const entregar = usePinMutation(api.pagos.entregarEfectivo)
+  const pagarPersona = usePinMutation(api.pagos.pagarPersona)
+  const previsualizar = usePinQueryFn(api.pagos.previsualizarPago)
   const [ocupado, setOcupado] = useState<string | null>(null)
+  const [menu, setMenu] = useState<string | null>(null)
 
   // Hoja "Abonar"
   const [abonoPara, setAbonoPara] = useState<string | null>(null)
@@ -189,6 +180,7 @@ function PorPersona({ personas }: { personas: PersonaRow[] }) {
   const [guardando, setGuardando] = useState(false)
 
   const abrirAbono = (persona: string) => {
+    setMenu(null)
     setMonto('')
     setNota('')
     setFechaA(hoy())
@@ -206,12 +198,8 @@ function PorPersona({ personas }: { personas: PersonaRow[] }) {
     if (!fechaA) return toast('Ingresa la fecha', 'error')
     setGuardando(true)
     try {
-      const res = await abonar({ persona: abonoPara, monto: montoNum, fecha: fechaA, nota: nota.trim() || undefined })
-      toast(
-        res.cubierto > 0
-          ? `Abono de ${clp(montoNum)} registrado: pagó ${clp(res.cubierto)} ✓`
-          : `Abono de ${clp(montoNum)} registrado ✓`,
-      )
+      await abonar({ persona: abonoPara, monto: montoNum, fecha: fechaA, nota: nota.trim() || undefined })
+      toast(`Abono de ${clp(montoNum)} a ${abonoPara} registrado ✓`)
       setAbonoPara(null)
     } catch (err) {
       toast(errMsg(err), 'error')
@@ -220,28 +208,75 @@ function PorPersona({ personas }: { personas: PersonaRow[] }) {
     }
   }
 
-  const onEntregado = async (persona: string, e: PersonaRow['entregar'][number]) => {
-    if (!e.duenoId || ocupado) return
+  const onPagar = async (p: PersonaRow) => {
+    if (ocupado) return
+    setOcupado(p.nombre)
+    let prev: FunctionReturnType<typeof api.pagos.previsualizarPago>
+    try {
+      prev = await previsualizar({ persona: p.nombre })
+    } catch (err) {
+      toast(errMsg(err), 'error')
+      setOcupado(null)
+      return
+    }
+    setOcupado(null)
     const ok = await confirm({
-      title: 'Efectivo entregado',
+      title: `Pagar a ${p.nombre}`,
       message: (
         <>
-          {persona} le entregó <strong>{clp(e.monto)}</strong> en efectivo a <strong>{e.dueno}</strong>.
+          Transfiere <strong>{clp(prev.aTransferir)}</strong> a {p.nombre}. Todo lo pendiente de {p.nombre} queda pagado.
           <br />
           <br />
           Queda en el historial de pagos y se puede deshacer.
         </>
       ),
-      confirmLabel: 'Entregado ' + clp(e.monto),
+      confirmLabel: 'Pagar ' + clp(prev.aTransferir),
     })
     if (!ok) return
-    const clave = persona + e.duenoId
-    setOcupado(clave)
+    setOcupado(p.nombre)
     try {
-      const monto = await entregar({ persona, duenoId: e.duenoId as Id<'duenos'> })
-      toast(`${persona} entregó ${clp(monto)} a ${e.dueno} ✓`)
+      const res = await pagarPersona({ persona: p.nombre })
+      toast(`${p.nombre}: pago registrado (${clp(res.monto)}) ✓`)
     } catch (err) {
       toast(errMsg(err), 'error')
+    } finally {
+      setOcupado(null)
+    }
+  }
+
+  const onEntrego = async (p: PersonaRow) => {
+    const lista = entregables(p)
+    if (ocupado || lista.length === 0) return
+    const total = lista.reduce((s, e) => s + e.monto, 0)
+    const ok = await confirm({
+      title: 'Efectivo entregado',
+      message: (
+        <>
+          {p.nombre} entregó el efectivo que tenía de más:
+          <br />
+          {lista.map((e) => (
+            <span key={e.duenoId}>
+              <br />
+              <strong>{clp(e.monto)}</strong> a {e.dueno}
+            </span>
+          ))}
+          <br />
+          <br />
+          Queda en el historial de pagos y se puede deshacer.
+        </>
+      ),
+      confirmLabel: 'Entregó ' + clp(total),
+    })
+    if (!ok) return
+    setOcupado(p.nombre)
+    let entregado = 0
+    try {
+      for (const e of lista) {
+        entregado += await entregar({ persona: p.nombre, duenoId: e.duenoId as Id<'duenos'> })
+      }
+      toast(`${p.nombre} entregó ${clp(entregado)} ✓`)
+    } catch (err) {
+      toast((entregado > 0 ? `Se registró ${clp(entregado)}; ` : '') + errMsg(err), 'error')
     } finally {
       setOcupado(null)
     }
@@ -250,66 +285,71 @@ function PorPersona({ personas }: { personas: PersonaRow[] }) {
   return (
     <>
       <Card title="Por persona">
-        <div className="item-list">
-          {personas.map((p) => {
-            const anticipo = p.bruto === 0 && p.abono > 0
-            return (
-              <ItemCard
-                key={p.nombre}
-                title={
-                  <div className="item-title-stack">
-                    <span className="item-name">{p.nombre}</span>
-                    <span className="item-subtitle">
-                      {p.saldo > 0 ? 'Se le debe' : p.entregar.length > 0 ? 'Tiene efectivo de un dueño' : 'Nada por pagar'}
+        {personas.map((p) => {
+          const puedeEntregar = p.saldo < 0 && entregables(p).length > 0
+          return (
+            <div key={p.nombre} className="persona-saldo-wrap">
+              <div className="persona-saldo">
+                <div className="persona-saldo-main">
+                  <span className="persona-saldo-nombre">{p.nombre}</span>
+                  {p.saldo > 0 ? (
+                    <span className="persona-saldo-texto">
+                      Se le deben <strong>{clp(p.saldo)}</strong>
                     </span>
-                  </div>
-                }
-                right={
-                  p.saldo > 0 ? (
-                    <span className="item-amount">{clp(p.saldo)}</span>
-                  ) : anticipo ? (
-                    <span className="badge badge-green">Abono a favor {clp(p.abono)}</span>
-                  ) : undefined
-                }
-                actions={
-                  <button type="button" className="btn btn-sm" onClick={() => abrirAbono(p.nombre)}>
-                    Abonar
+                  ) : p.saldo < 0 ? (
+                    <span className="persona-saldo-texto de-mas">
+                      Tiene <strong>{clp(-p.saldo)}</strong> de más
+                    </span>
+                  ) : (
+                    <span className="persona-saldo-texto">Al día</span>
+                  )}
+                </div>
+                <div className="persona-saldo-acciones">
+                  {p.saldo > 0 && (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-green"
+                      disabled={ocupado !== null}
+                      aria-busy={ocupado === p.nombre}
+                      onClick={() => onPagar(p)}
+                    >
+                      {ocupado === p.nombre && <span className="spinner" aria-hidden="true" />}
+                      Pagar
+                    </button>
+                  )}
+                  {puedeEntregar && (
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-green"
+                      disabled={ocupado !== null}
+                      aria-busy={ocupado === p.nombre}
+                      onClick={() => onEntrego(p)}
+                    >
+                      {ocupado === p.nombre && <span className="spinner" aria-hidden="true" />}
+                      Entregó
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-mas"
+                    aria-label={`Más acciones para ${p.nombre}`}
+                    aria-expanded={menu === p.nombre}
+                    onClick={() => setMenu((m) => (m === p.nombre ? null : p.nombre))}
+                  >
+                    ⋯
                   </button>
-                }
-              >
-                {p.bruto > 0 && (p.abono > 0 || p.efectivo > 0) && (
-                  <ItemStats
-                    items={[
-                      { label: 'Por pagar', value: clp(p.bruto) },
-                      ...(p.abono > 0 ? [{ label: 'Abono a favor', value: '−' + clp(p.abono), className: 'monto-efectivo' }] : []),
-                      ...(p.efectivo > 0 ? [{ label: 'Efectivo que tiene', value: '−' + clp(p.efectivo), className: 'monto-efectivo' }] : []),
-                    ]}
-                  />
-                )}
-                {p.entregar.map((e) => (
-                  <div key={e.duenoId || 'sin-dueno'} className="item-total" style={{ marginTop: 8 }}>
-                    <span className="badge badge-red">
-                      Debe entregar {clp(e.monto)} a {e.dueno}
-                    </span>
-                    {e.duenoId && (
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-green"
-                        disabled={ocupado !== null}
-                        aria-busy={ocupado === p.nombre + e.duenoId}
-                        onClick={() => onEntregado(p.nombre, e)}
-                      >
-                        {ocupado === p.nombre + e.duenoId && <span className="spinner" aria-hidden="true" />}
-                        Entregado
-                      </button>
-                    )}
-                  </div>
-                ))}
-                {anticipo && <p className="hint">Se descontará de lo próximo que se le deba.</p>}
-              </ItemCard>
-            )
-          })}
-        </div>
+                </div>
+              </div>
+              {menu === p.nombre && (
+                <div className="persona-saldo-menu">
+                  <button type="button" className="btn btn-sm" onClick={() => abrirAbono(p.nombre)}>
+                    Abonar a {p.nombre}
+                  </button>
+                </div>
+              )}
+            </div>
+          )
+        })}
       </Card>
 
       <BottomSheet
@@ -338,10 +378,7 @@ function PorPersona({ personas }: { personas: PersonaRow[] }) {
             <label htmlFor="abono-nota">Nota (opcional)</label>
             <input id="abono-nota" value={nota} onChange={(e) => setNota(e.target.value)} placeholder="Ej: transferencia parcial" />
           </div>
-          <p className="hint">
-            Pago parcial a cuenta. Paga primero los registros más antiguos que alcance a cubrir; lo que sobre queda a favor para lo
-            próximo.
-          </p>
+          <p className="hint">Pago parcial: se descuenta de lo que se le debe.</p>
         </form>
       </BottomSheet>
     </>
@@ -394,7 +431,7 @@ function PorVehiculo({ r, mes, periodo, isMobile }: { r: Pendientes; mes: string
           {prev.creditoUsado > 0 && (
             <>
               <br />
-              Abono / efectivo descontado: <strong>−{clp(prev.creditoUsado)}</strong>
+              Ya tenía: <strong>−{clp(prev.creditoUsado)}</strong>
             </>
           )}
           <br />
@@ -448,14 +485,7 @@ function PorVehiculo({ r, mes, periodo, isMobile }: { r: Pendientes; mes: string
   )
 
   return (
-    <Card
-      title="Por vehículo"
-      right={
-        <span className="muted" style={{ fontWeight: 400, fontSize: 12 }}>
-          {vehs.length} con pendiente
-        </span>
-      }
-    >
+    <>
       {duenos.length > 1 && (
         <div className="filter-stack">
           <Chips
@@ -550,7 +580,7 @@ function PorVehiculo({ r, mes, periodo, isMobile }: { r: Pendientes; mes: string
           </table>
         </TableWrap>
       )}
-    </Card>
+    </>
   )
 }
 
@@ -569,7 +599,8 @@ function tipoLabel(p: PagoRow): { label: string; badge: string } {
   }
 }
 
-function Historial({ mes, periodo }: { mes: string; periodo: string }) {
+function Historial({ mes, setMes }: FiltroMes) {
+  const periodo = periodoDe(mes)
   const toast = useToast()
   const confirm = useConfirm()
   const pagos = usePinQuery(api.pagos.historial, { mes: mes || undefined })
@@ -604,7 +635,10 @@ function Historial({ mes, periodo }: { mes: string; periodo: string }) {
   }
 
   return (
-    <Card title={'Historial de pagos · ' + periodo}>
+    <>
+      <div className="filter-stack">
+        <MesFilter value={mes} onChange={setMes} />
+      </div>
       {pagos === undefined ? (
         <Loading />
       ) : pagos.length === 0 ? (
@@ -660,6 +694,6 @@ function Historial({ mes, periodo }: { mes: string; periodo: string }) {
           })}
         </div>
       )}
-    </Card>
+    </>
   )
 }

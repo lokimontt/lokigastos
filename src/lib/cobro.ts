@@ -4,7 +4,7 @@ export const TASA_IVA = 0.19
 export const TASA_TRANSBANK = 0.028
 
 export type MedioCobro = 'tarjeta' | 'factura'
-/** Cómo pagó el cliente de un arriendo ('sin' = no se registra). */
+/** Cómo pagó el cliente de un arriendo ('sin' = ninguno marcado: no se registra). */
 export type MedioCliente = 'sin' | 'efectivo' | MedioCobro
 
 export const MEDIO_LABEL: Record<MedioCobro | 'efectivo', string> = {
@@ -44,10 +44,13 @@ export type CobroCliente =
 export function leerCobroCliente(v: CobroClienteValue, personaDefault: string): CobroCliente | null | string {
   if (v.medio === 'sin') return null
   const monto = Number(v.monto) || 0
-  if (monto <= 0) return v.medio === 'efectivo' ? 'Ingresa el efectivo recibido' : 'Ingresa el monto cobrado al cliente'
+  if (monto <= 0) {
+    const como = v.medio === 'efectivo' ? 'en efectivo' : `con ${v.medio}`
+    return `Falta el monto: ¿cuánto pagó el cliente ${como}? (o desmarca ${MEDIO_LABEL[v.medio]})`
+  }
   if (v.medio === 'efectivo') {
     const recibio = v.recibio || personaDefault
-    if (!recibio) return 'Elige quién recibió el efectivo'
+    if (!recibio) return 'Elige quién recibió el efectivo (en Más opciones)'
     return { medio: 'efectivo', monto, recibio }
   }
   return { medio: v.medio, monto }

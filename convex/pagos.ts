@@ -284,25 +284,47 @@ export async function conciliarPersona(
   };
 }
 
-/** Plan de un pago por vehículos: qué cargos cierra y cuánto crédito usa por persona. */
-async function planPago(ctx: Ctx, vehiculoIds: Id<"vehiculos">[], mes: string | undefined) {
-  if (vehiculoIds.length === 0) throw new Error("Elige al menos un vehículo");
-  if (vehiculoIds.length > 100) throw new Error("Demasiados vehículos en un solo pago");
-  if (mes !== undefined && !/^\d{4}-\d{2}$/.test(mes)) throw new Error("Mes inválido");
-  const set = new Set<string>(vehiculoIds);
-  const pendientes = await cargarPendientes(ctx);
-  const porPersona: {
-    persona: string;
-    cargos: Cargo[];
-    consumos: Consumo[];
-    bruto: number;
-    creditoUsado: number;
-    aTransferir: number;
-  }[] = [];
+/** A quién/qué se paga: todo lo de unos vehículos (opcionalmente de un mes) o todo lo de una persona. */
+type AlcancePago =
+  | { vehiculoIds: Id<"vehiculos">[]; mes: string | undefined }
+  | { persona: string };
+
+type PlanPersona = {
+  persona: string;
+  cargos: Cargo[];
+  consumos: Consumo[];
+  bruto: number;
+  creditoUsado: number;
+  aTransferir: number;
+};
+
+/** Nombre de persona recibido de la web, sin espacios sobrantes. */
+function limpiarPersona(persona: string): string {
+  const nombre = persona.trim();
+  if (!nombre) throw new Error("Elige a quién pagarle");
+  return nombre;
+}
+
+/** Plan de un pago: qué cargos cierra y cuánto crédito usa por persona. */
+async function planPago(ctx: Ctx, alcance: AlcancePago): Promise<PlanPersona[]> {
+  let pendientes: Map<string, PendientesPersona>;
+  let incluye: (c: Cargo) => boolean;
+  if ("persona" in alcance) {
+    // cargarPendientes ya trae solo a esa persona: todos sus cargos abiertos
+    pendientes = await cargarPendientes(ctx, alcance.persona);
+    incluye = () => true;
+  } else {
+    const { vehiculoIds, mes } = alcance;
+    if (vehiculoIds.length === 0) throw new Error("Elige al menos un vehículo");
+    if (vehiculoIds.length > 100) throw new Error("Demasiados vehículos en un solo pago");
+    if (mes !== undefined && !/^\d{4}-\d{2}$/.test(mes)) throw new Error("Mes inválido");
+    const set = new Set<string>(vehiculoIds);
+    pendientes = await cargarPendientes(ctx);
+    incluye = (c) => set.has(c.doc.vehiculoId) && (mes === undefined || c.doc.mes === mes);
+  }
+  const porPersona: PlanPersona[] = [];
   for (const [persona, p] of pendientes) {
-    const cargos = p.cargos.filter(
-      (c) => set.has(c.doc.vehiculoId) && (mes === undefined || c.doc.mes === mes),
-    );
+    const cargos = p.cargos.filter(incluye);
     if (cargos.length === 0) continue;
     const bruto = sumaCargos(cargos);
     const consumos = new Map<string, Consumo>();
@@ -321,15 +343,66 @@ async function planPago(ctx: Ctx, vehiculoIds: Id<"vehiculos">[], mes: string | 
   return porPersona;
 }
 
-const pagoArgs = {
-  ...pinArgs,
-  vehiculoIds: v.array(v.id("vehiculos")),
-  mes: v.optional(v.string()),
-};
+/** Plan de "Pagar" a una persona: falla con un mensaje claro si no hay nada que pagarle. */
+async function planPersona(ctx: Ctx, persona: string): Promise<PlanPersona[]> {
+  const nombre = limpiarPersona(persona);
+  const plan = await planPago(ctx, { persona: nombre });
+  if (plan.length > 0) return plan;
+  const existe = await ctx.db
+    .query("personas")
+    .withIndex("by_nombre", (q) => q.eq("nombre", nombre))
+    .first();
+  throw new Error(
+    existe || nombre === PERSONA_DEFAULT
+      ? `No hay nada pendiente de pagarle a ${nombre}`
+      : `No existe la persona "${nombre}"`,
+  );
+}
 
-/** Lo que haría pagarPendiente (para el diálogo de confirmación). */
+/** Cierra los cargos del plan, usa el crédito y deja una fila "transferencia" por persona. */
+async function ejecutarPlan(ctx: MutationCtx, plan: PlanPersona[], actor: string | undefined) {
+  const fecha = hoyChile();
+  let arriendos = 0;
+  let gastos = 0;
+  let monto = 0;
+  for (const p of plan) {
+    await cerrarCargos(ctx, p.cargos);
+    await persistirConsumos(ctx, p.consumos);
+    const ids = idsDe(p.cargos);
+    await ctx.db.insert("pagos", {
+      fecha,
+      mes: mesDe(fecha),
+      persona: p.persona,
+      tipo: "transferencia",
+      monto: p.aTransferir,
+      ...ids,
+      consumos: p.consumos,
+      registradoPor: actorDe(actor),
+    });
+    arriendos += ids.arriendoIds.length;
+    gastos += ids.gastoIds.length;
+    monto += p.aTransferir;
+  }
+  return { arriendos, gastos, monto };
+}
+
+const resultadoPago = v.object({
+  arriendos: v.number(),
+  gastos: v.number(),
+  monto: v.number(),
+});
+
+/**
+ * Lo que haría pagarPendiente (con `vehiculoIds`) o pagarPersona (con `persona`),
+ * para el diálogo de confirmación.
+ */
 export const previsualizarPago = query({
-  args: pagoArgs,
+  args: {
+    ...pinArgs,
+    vehiculoIds: v.optional(v.array(v.id("vehiculos"))),
+    mes: v.optional(v.string()),
+    persona: v.optional(v.string()),
+  },
   returns: v.object({
     bruto: v.number(),
     creditoUsado: v.number(),
@@ -343,9 +416,12 @@ export const previsualizarPago = query({
       }),
     ),
   }),
-  handler: async (ctx, { pin, vehiculoIds, mes }) => {
+  handler: async (ctx, { pin, vehiculoIds, mes, persona }) => {
     requirePin(pin);
-    const plan = await planPago(ctx, vehiculoIds, mes);
+    const plan =
+      persona !== undefined
+        ? await planPersona(ctx, persona)
+        : await planPago(ctx, { vehiculoIds: vehiculoIds ?? [], mes });
     return {
       bruto: plan.reduce((s, p) => s + p.bruto, 0),
       creditoUsado: plan.reduce((s, p) => s + p.creditoUsado, 0),
@@ -366,38 +442,28 @@ export const previsualizarPago = query({
  * que se le transfiere. Deja una fila "transferencia" en el historial.
  */
 export const pagarPendiente = mutation({
-  args: pagoArgs,
-  returns: v.object({
-    arriendos: v.number(),
-    gastos: v.number(),
-    monto: v.number(),
-  }),
+  args: {
+    ...pinArgs,
+    vehiculoIds: v.array(v.id("vehiculos")),
+    mes: v.optional(v.string()),
+  },
+  returns: resultadoPago,
   handler: async (ctx, { pin, actor, vehiculoIds, mes }) => {
     requirePin(pin);
-    const plan = await planPago(ctx, vehiculoIds, mes);
-    const fecha = hoyChile();
-    let arriendos = 0;
-    let gastos = 0;
-    let monto = 0;
-    for (const p of plan) {
-      await cerrarCargos(ctx, p.cargos);
-      await persistirConsumos(ctx, p.consumos);
-      const ids = idsDe(p.cargos);
-      await ctx.db.insert("pagos", {
-        fecha,
-        mes: mesDe(fecha),
-        persona: p.persona,
-        tipo: "transferencia",
-        monto: p.aTransferir,
-        ...ids,
-        consumos: p.consumos,
-        registradoPor: actorDe(actor),
-      });
-      arriendos += ids.arriendoIds.length;
-      gastos += ids.gastoIds.length;
-      monto += p.aTransferir;
-    }
-    return { arriendos, gastos, monto };
+    return await ejecutarPlan(ctx, await planPago(ctx, { vehiculoIds, mes }), actor);
+  },
+});
+
+/**
+ * "Pagar" de Inicio: paga todo lo pendiente de una persona (todos los vehículos y
+ * meses), descontando su abono/efectivo a favor. Deja una fila "transferencia".
+ */
+export const pagarPersona = mutation({
+  args: { ...pinArgs, persona: v.string() },
+  returns: resultadoPago,
+  handler: async (ctx, { pin, actor, persona }) => {
+    requirePin(pin);
+    return await ejecutarPlan(ctx, await planPersona(ctx, persona), actor);
   },
 });
 

@@ -2,7 +2,7 @@ import { useCallback, useState, type FormEvent } from 'react'
 import { usePinMutation, usePinQuery } from '../lib/convexPin'
 import { api } from '../../convex/_generated/api'
 import type { Id } from '../../convex/_generated/dataModel'
-import { clp, errMsg, fecha, hoy } from '../lib/format'
+import { clp, errMsg, fecha, fechaCorta, hoy } from '../lib/format'
 import { CATEGORIAS, catInfo, type Categoria } from '../lib/categorias'
 import { comprimirImagen, subirBlob } from '../lib/image'
 import { useToast } from '../lib/toast'
@@ -16,6 +16,7 @@ import { Chips } from '../components/Chips'
 import { MontoInput } from '../components/MontoInput'
 import { FotoInput } from '../components/FotoInput'
 import { useConfirm } from '../lib/confirm'
+import { MasOpciones } from '../components/MasOpciones'
 import { ItemCard, ItemMeta } from '../components/ItemCard'
 import { Card, CatBadge, Empty, Loading, PagadoBadge, Patente, TableWrap } from '../components/Ui'
 import { PersonaFilter } from '../components/PersonaFilter'
@@ -123,7 +124,7 @@ export function Gastos({ preset }: Props) {
       return
     }
     if (!pagadorSel || (categoria === 'efectivo' && pagadorSel === EMPRESA)) {
-      toast(categoria === 'efectivo' ? 'Elige quién recibió el efectivo' : 'Elige quién lo pagó', 'error')
+      toast((categoria === 'efectivo' ? 'Elige quién recibió el efectivo' : 'Elige quién lo pagó') + ' (en Más opciones)', 'error')
       return
     }
     const porEmpresa = pagadorSel === EMPRESA
@@ -162,6 +163,7 @@ export function Gastos({ preset }: Props) {
   // Comisión: se registra en la fecha del arriendo (si hay arriendo ligado, se toma su inicio)
   const esComision = categoria === 'comision'
   const esEfectivo = categoria === 'efectivo'
+  const arriendoSel = arriendoId ? (arriendosVehiculo ?? []).find((a) => a._id === arriendoId) : undefined
   const inicioArriendo = (id: string) => (arriendosVehiculo ?? []).find((a) => a._id === id)?.inicio
   const elegirCategoria = (c: Categoria) => {
     setCategoria(c)
@@ -243,7 +245,9 @@ export function Gastos({ preset }: Props) {
       registro: g.registradoPor ?? g.senderNombre,
       telegram: Boolean(g.telegramUser),
       verbo: g.categoria === 'efectivo' ? 'Recibió' : 'Pagó',
-      quien: g.pagadoPorEmpresa ? 'empresa/dueño' : (g.senderNombre?.trim() || 'Viviana'),
+      // "Pagado por empresa" ya lo dice el estado
+      quien: g.pagadoPorEmpresa ? undefined : g.senderNombre?.trim() || 'Viviana',
+      perfil,
     })
   const estado = (g: GastoRow) =>
     g.pagadoPorEmpresa ? (
@@ -324,7 +328,7 @@ export function Gastos({ preset }: Props) {
                       <Patente p={g.vehiculo.patente} />
                       <span>{fecha(g.fecha)}</span>
                       <span>{g.dueno.nombre}</span>
-                      {g.arriendoId && <span className="badge badge-teal">Entrega</span>}
+                      {g.arriendoId && <span>De una entrega</span>}
                     </ItemMeta>
                     {g.descripcion && <div className="item-desc">{g.descripcion}</div>}
                     {registro(g) && <div className="registro">{registro(g)}</div>}
@@ -374,7 +378,7 @@ export function Gastos({ preset }: Props) {
                       {g.descripcion || '—'}
                       {registro(g) && <div className="registro">{registro(g)}</div>}
                     </td>
-                    <td>{g.arriendoId ? <span className="badge badge-teal">Sí</span> : <span className="muted">—</span>}</td>
+                    <td>{g.arriendoId ? 'Sí' : <span className="muted">—</span>}</td>
                     <td>
                       {g.fotoUrl ? (
                         <button type="button" className="thumb-btn" onClick={() => setFotoAbierta(g.fotoUrl)} aria-label="Ver foto del comprobante">
@@ -454,18 +458,10 @@ export function Gastos({ preset }: Props) {
             )}
           </div>
 
-          {vehiculoId && (arriendosVehiculo === undefined || arriendosVehiculo.length > 0) && (
-            <div className="field">
-              <label htmlFor="g-arriendo">Entrega / arriendo (opcional)</label>
-              <select id="g-arriendo" value={arriendoId} onChange={(e) => elegirArriendo(e.target.value)}>
-                <option value="">Sin arriendo (gasto del vehículo)</option>
-                {(arriendosVehiculo ?? []).map((a) => (
-                  <option key={a._id} value={a._id}>
-                    {fecha(a.inicio)} → {fecha(a.termino)} · {a.dias}d{a.cliente ? ' · ' + a.cliente : ''}
-                  </option>
-                ))}
-              </select>
-            </div>
+          {arriendoSel && (
+            <p className="field-sub" style={{ marginTop: -6, marginBottom: 14 }}>
+              Gasto de la entrega del {fechaCorta(arriendoSel.inicio)} → {fechaCorta(arriendoSel.termino)}
+            </p>
           )}
 
           <div className="field">
@@ -476,33 +472,9 @@ export function Gastos({ preset }: Props) {
             <Chips ariaLabel="Categoría del vehículo" options={CATS_VEHICULO} value={categoria} onChange={elegirCategoria} />
             <div className="chip-group-label">Saldo</div>
             <Chips ariaLabel="Efectivo recibido" options={CATS_SALDO} value={categoria} onChange={elegirCategoria} />
-            {esEfectivo ? (
-              <p className="hint">
-                Efectivo que te pagó un cliente o un abono que recibiste. No es un gasto: se usa para pagar lo que se te debe; si
-                sobra, queda como efectivo por entregar al dueño del auto.
-              </p>
-            ) : (
-              <p className="hint">Cambios de aceite y mantenciones se registran en Taller, con el kilometraje.</p>
-            )}
-          </div>
-
-          <div className="field">
-            <label>{esEfectivo ? '¿Quién recibió el efectivo?' : '¿Quién lo pagó?'}</label>
-            {personas === undefined ? (
-              <Loading rows={1} />
-            ) : (
-              <Chips
-                ariaLabel={esEfectivo ? 'Quién recibió el efectivo' : 'Quién lo pagó'}
-                options={opcionesPagador}
-                value={pagadorSel || null}
-                onChange={setPagadorSel}
-              />
-            )}
-            {pagadorSel === EMPRESA ? (
-              <p className="hint">Lo pagó la empresa o el dueño: queda pagado y no se le debe a nadie.</p>
-            ) : (
-              !esEfectivo && pagadorSel && <p className="hint">Se le debe a {pagadorSel} hasta que se le pague.</p>
-            )}
+            <p className="hint">
+              {esEfectivo ? 'No es un gasto: se descuenta de lo que se le debe.' : 'Aceite y mantenciones van en Taller.'}
+            </p>
           </div>
 
           <div className="row">
@@ -513,19 +485,52 @@ export function Gastos({ preset }: Props) {
             <div className="field">
               <label htmlFor="g-fecha">{esComision ? 'Fecha del arriendo' : 'Fecha'}</label>
               <input id="g-fecha" type="date" value={fechaG} onChange={(e) => setFechaG(e.target.value)} required />
-              {esComision && <p className="hint">La comisión queda en el mes de esta fecha.</p>}
             </div>
-          </div>
-
-          <div className="field">
-            <label htmlFor="g-desc">Descripción (opcional)</label>
-            <input id="g-desc" value={descripcion} onChange={(e) => setDescripcion(e.target.value)} placeholder="Ej: metro ida y vuelta" />
           </div>
 
           <div className="field">
             <label htmlFor="g-foto">Foto de respaldo</label>
             <FotoInput id="g-foto" foto={foto} procesando={procesandoFoto} onFile={onFotoFile} onClear={limpiarFoto} />
           </div>
+
+          <MasOpciones
+            resumen={
+              pagadorSel === EMPRESA ? 'Pagó la empresa' : pagadorSel ? `${esEfectivo ? 'Recibió' : 'Pagó'} ${pagadorSel}` : undefined
+            }
+          >
+            <div className="field">
+              <label>{esEfectivo ? '¿Quién recibió el efectivo?' : '¿Quién lo pagó?'}</label>
+              {personas === undefined ? (
+                <Loading rows={1} />
+              ) : (
+                <Chips
+                  ariaLabel={esEfectivo ? 'Quién recibió el efectivo' : 'Quién lo pagó'}
+                  options={opcionesPagador}
+                  value={pagadorSel || null}
+                  onChange={setPagadorSel}
+                />
+              )}
+            </div>
+
+            {vehiculoId && (arriendosVehiculo === undefined || arriendosVehiculo.length > 0) && (
+              <div className="field">
+                <label htmlFor="g-arriendo">Entrega / arriendo</label>
+                <select id="g-arriendo" value={arriendoId} onChange={(e) => elegirArriendo(e.target.value)}>
+                  <option value="">Sin arriendo (gasto del vehículo)</option>
+                  {(arriendosVehiculo ?? []).map((a) => (
+                    <option key={a._id} value={a._id}>
+                      {fecha(a.inicio)} → {fecha(a.termino)} · {a.dias}d{a.cliente ? ' · ' + a.cliente : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <div className="field">
+              <label htmlFor="g-desc">Descripción</label>
+              <input id="g-desc" value={descripcion} onChange={(e) => setDescripcion(e.target.value)} placeholder="Ej: metro ida y vuelta" />
+            </div>
+          </MasOpciones>
         </form>
       </BottomSheet>
 
