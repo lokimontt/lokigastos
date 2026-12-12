@@ -151,6 +151,34 @@ test("fotosRetention.limpiarAntiguas borra fotos >90d de gastos/borradores/huér
   assert.equal((await f.db.get("telegramDrafts", draftId)).photo, undefined);
 });
 
+test("fotosRetention.limpiarAntiguas preserva las fotos de documentos de vencimientos aunque tengan más de 90 días", async () => {
+  const f = fixture();
+  const DIA_MS = 24 * 60 * 60 * 1000;
+  const NOW = Date.UTC(2026, 10, 30, 12, 0, 0);
+
+  const duenoId = await f.db.insert("duenos", { nombre: "Carlos", activo: true });
+  const vehiculoId = await f.db.insert("vehiculos", { patente: "ABCD12", duenoId, activo: true });
+
+  // Foto del permiso de circulación de hace 200 días (registro ya cumplido) -> se conserva
+  const fotoVencVieja = f.putPhoto("st_venc_vieja", NOW - 200 * DIA_MS);
+  const vencId = await f.db.insert("vencimientos", {
+    vehiculoId,
+    tipo: "permiso_circulacion",
+    fechaVencimiento: "2026-03-31",
+    avisarDiasAntes: 30,
+    completado: true,
+    fotoId: fotoVencVieja,
+  });
+  // Huérfana antigua -> se borra
+  const fotoHuerfana = f.putPhoto("st_huerfana", NOW - 120 * DIA_MS);
+
+  const res = await retentionMod.limpiarAntiguas._handler(f.ctx, { now: NOW });
+  assert.deepEqual(res, { eliminadas: 1, gastosActualizados: 0, borradoresLimpiados: 0, quedanMas: false });
+  assert.deepEqual(f.deletedPhotos, [fotoHuerfana]);
+  assert.equal(f.storageFiles.has(fotoVencVieja), true);
+  assert.equal((await f.db.get("vencimientos", vencId)).fotoId, fotoVencVieja);
+});
+
 test("fotosRetention.limpiarAntiguas corta en lotes de 50 y agenda continuación", async () => {
   const f = fixture();
   const DIA_MS = 24 * 60 * 60 * 1000;

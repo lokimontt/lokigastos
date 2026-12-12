@@ -16,7 +16,8 @@ type LimpiarResult = {
 
 /**
  * Elimina fotos de storage con más de 90 días (boletas de gastos, borradores y huérfanas),
- * preservando indefinidamente las fotos asociadas a mantenciones mecánicas.
+ * preservando indefinidamente las fotos asociadas a mantenciones mecánicas y a vencimientos
+ * (fotos de documentos).
  * Nunca elimina el registro de `gastos`, solo limpia `fotoId`.
  */
 export const limpiarAntiguas = internalMutation({
@@ -42,6 +43,13 @@ export const limpiarAntiguas = internalMutation({
         .withIndex("by_fotoId", (q) => q.eq("fotoId", file._id))
         .first();
       if (mant) continue;
+
+      // Fotos de documentos de vencimientos (permiso, revisión técnica…): también se conservan
+      const venc = await ctx.db
+        .query("vencimientos")
+        .withIndex("by_fotoId", (q) => q.eq("fotoId", file._id))
+        .first();
+      if (venc) continue;
 
       const gasto = await ctx.db
         .query("gastos")

@@ -154,12 +154,21 @@ export function requirePin(pin: string): void {
   if (!pinValido(pin)) throw new ConvexError("PIN incorrecto");
 }
 
+/** Verifica que una foto subida exista en storage antes de asociarla a un registro. */
+export async function assertFotoExiste(
+  ctx: QueryCtx | MutationCtx,
+  fotoId: Id<"_storage">,
+) {
+  const meta = await ctx.db.system.get("_storage", fotoId);
+  if (!meta) throw new ConvexError("La foto no existe en storage");
+}
+
 /**
- * Borra una foto del storage si ningún gasto ni mantención la usa. Llamar
+ * Borra una foto del storage si ningún gasto, mantención ni vencimiento la usa. Llamar
  * después de borrar/cambiar el registro dueño (Taller y Gastos comparten boletas).
  */
 export async function borrarFotoSiHuerfana(ctx: MutationCtx, fotoId: Id<"_storage">) {
-  const [gasto, mantencion] = await Promise.all([
+  const [gasto, mantencion, vencimiento] = await Promise.all([
     ctx.db
       .query("gastos")
       .withIndex("by_fotoId", (q) => q.eq("fotoId", fotoId))
@@ -168,8 +177,12 @@ export async function borrarFotoSiHuerfana(ctx: MutationCtx, fotoId: Id<"_storag
       .query("mantenciones")
       .withIndex("by_fotoId", (q) => q.eq("fotoId", fotoId))
       .first(),
+    ctx.db
+      .query("vencimientos")
+      .withIndex("by_fotoId", (q) => q.eq("fotoId", fotoId))
+      .first(),
   ]);
-  if (gasto || mantencion) return;
+  if (gasto || mantencion || vencimiento) return;
   const meta = await ctx.db.system.get("_storage", fotoId);
   if (meta) await ctx.storage.delete(fotoId);
 }

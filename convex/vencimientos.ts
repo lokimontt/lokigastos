@@ -1,9 +1,11 @@
 import { mutation, query } from "./_generated/server";
 import { ConvexError, v } from "convex/values";
-import type { Doc } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import { tipoVencimiento } from "./schema";
 import {
   actorDe,
+  assertFotoExiste,
+  borrarFotoSiHuerfana,
   cargarVehiculosConDueno,
   getVehiculoOrThrow,
   parseFechaUTC,
@@ -62,9 +64,11 @@ const vencimientoEnriquecidoValidator = v.object({
   avisarDiasAntes: v.number(),
   completado: v.boolean(),
   notas: v.optional(v.string()),
+  fotoId: v.optional(v.id("_storage")),
   registradoPor: v.optional(v.string()),
   vehiculo: vehiculoDocValidator,
   dueno: duenoDocValidator,
+  fotoUrl: v.union(v.string(), v.null()),
   diasRestantes: v.number(),
   estado: estadoVencimiento,
 });
@@ -151,23 +155,26 @@ export const list = query({
 
     const { vehiculosById } = await cargarVehiculosConDueno(ctx);
 
-    const enriquecidos = rows.map((item) => {
-      const veh = vehiculosById.get(item.vehiculoId);
-      if (!veh) {
-        throw new ConvexError("Vehículo o dueño no encontrado para el vencimiento");
-      }
-      const { dueno, ...vehiculo } = veh;
-      if (!dueno) {
-        throw new ConvexError("Vehículo o dueño no encontrado para el vencimiento");
-      }
-      const { diasRestantes, estado } = clasificarVencimiento(
-        item.fechaVencimiento,
-        args.hoy,
-        item.avisarDiasAntes,
-        item.completado,
-      );
-      return { ...item, vehiculo, dueno, diasRestantes, estado };
-    });
+    const enriquecidos = await Promise.all(
+      rows.map(async (item) => {
+        const veh = vehiculosById.get(item.vehiculoId);
+        if (!veh) {
+          throw new ConvexError("Vehículo o dueño no encontrado para el vencimiento");
+        }
+        const { dueno, ...vehiculo } = veh;
+        if (!dueno) {
+          throw new ConvexError("Vehículo o dueño no encontrado para el vencimiento");
+        }
+        const { diasRestantes, estado } = clasificarVencimiento(
+          item.fechaVencimiento,
+          args.hoy,
+          item.avisarDiasAntes,
+          item.completado,
+        );
+        const fotoUrl = item.fotoId ? await ctx.storage.getUrl(item.fotoId) : null;
+        return { ...item, vehiculo, dueno, fotoUrl, diasRestantes, estado };
+      }),
+    );
 
     return enriquecidos.sort((a, b) => {
       const rankDiff = ORDEN_ESTADO[a.estado] - ORDEN_ESTADO[b.estado];
@@ -277,6 +284,7 @@ export const create = mutation({
     fechaVencimiento: v.string(),
     avisarDiasAntes: v.optional(v.number()),
     notas: v.optional(v.string()),
+    fotoId: v.optional(v.id("_storage")),
   },
   returns: v.id("vencimientos"),
   handler: async (ctx, args) => {
@@ -291,6 +299,9 @@ export const create = mutation({
     if (args.tipo === "otro" && !titulo) {
       throw new ConvexError("Indica un título para este vencimiento");
     }
+    if (args.fotoId !== undefined) {
+      await assertFotoExiste(ctx, args.fotoId);
+    }
 
     return await ctx.db.insert("vencimientos", {
       vehiculoId: args.vehiculoId,
@@ -300,6 +311,7 @@ export const create = mutation({
       avisarDiasAntes,
       completado: false,
       notas: args.notas?.trim() || undefined,
+      fotoId: args.fotoId,
       registradoPor: actorDe(args.actor),
     });
   },
@@ -316,6 +328,7 @@ export const update = mutation({
     avisarDiasAntes: v.optional(v.number()),
     completado: v.optional(v.boolean()),
     notas: v.optional(v.union(v.string(), v.null())),
+    fotoId: v.optional(v.union(v.id("_storage"), v.null())),
   },
   returns: v.null(),
   handler: async (ctx, { pin, id, ...campos }) => {
@@ -360,7 +373,20 @@ export const update = mutation({
         campos.notas === null ? undefined : campos.notas.trim() || undefined;
     }
 
+    let fotoAntigua: Id<"_storage"> | undefined;
+    if (campos.fotoId !== undefined) {
+      const nuevaFoto = campos.fotoId ?? undefined;
+      if (nuevaFoto !== undefined && nuevaFoto !== actual.fotoId) {
+        await assertFotoExiste(ctx, nuevaFoto);
+      }
+      if (actual.fotoId && actual.fotoId !== nuevaFoto) {
+        fotoAntigua = actual.fotoId;
+      }
+      patch.fotoId = nuevaFoto;
+    }
+
     await ctx.db.patch("vencimientos", id, patch);
+    if (fotoAntigua) await borrarFotoSiHuerfana(ctx, fotoAntigua);
     return null;
   },
 });
@@ -382,6 +408,7 @@ export const renovar = mutation({
 
     await ctx.db.patch("vencimientos", id, { completado: true });
 
+    // El nuevo periodo es un documento nuevo: parte sin foto (la anterior queda en el registro cumplido)
     return await ctx.db.insert("vencimientos", {
       vehiculoId: prev.vehiculoId,
       tipo: prev.tipo,
@@ -403,6 +430,33 @@ export const remove = mutation({
     const actual = await ctx.db.get("vencimientos", id);
     if (!actual) throw new ConvexError("Vencimiento no encontrado");
     await ctx.db.delete("vencimientos", id);
+    // Solo se borra la foto si ya no la usa ningún otro registro
+    if (actual.fotoId) await borrarFotoSiHuerfana(ctx, actual.fotoId);
+    return null;
+  },
+});
+
+export const generateUploadUrl = mutation({
+  args: { ...pinArgs },
+  returns: v.string(),
+  handler: async (ctx, args) => {
+    requirePin(args.pin);
+    return await ctx.storage.generateUploadUrl();
+  },
+});
+
+/** Borra una foto subida que no llegó a asociarse a un vencimiento. */
+export const descartarFoto = mutation({
+  args: { ...pinArgs, fotoId: v.id("_storage") },
+  returns: v.null(),
+  handler: async (ctx, { pin, fotoId }) => {
+    requirePin(pin);
+    const enUso = await ctx.db
+      .query("vencimientos")
+      .withIndex("by_fotoId", (q) => q.eq("fotoId", fotoId))
+      .first();
+    if (enUso) throw new ConvexError("La foto está asociada a un vencimiento");
+    await borrarFotoSiHuerfana(ctx, fotoId);
     return null;
   },
 });
