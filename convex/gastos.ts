@@ -1,5 +1,5 @@
 import { mutation, query } from "./_generated/server";
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx } from "./_generated/server";
 import { categoriaGasto } from "./schema";
@@ -15,16 +15,20 @@ import {
   validarArriendo,
 } from "./lib";
 import {
+  cargarCierres,
+  cerradoPor,
   conciliarPersona,
-  MSG_DESHACER_PRIMERO,
+  desmarcarCargo,
+  liberarEfectivo,
   normalizarPagador,
   pagadorDe,
   pagoQueCerro,
   personaDe,
+  quitarCargoEliminado,
 } from "./pagos";
 
-const MSG_EFECTIVO_APLICADO =
-  "Este efectivo ya pagó registros: deshaz ese pago en Inicio → Historial de pagos primero";
+const MSG_EFECTIVO_AUTOMATICO =
+  "El efectivo se descuenta solo de lo que se le debe: no se marca como pagado a mano";
 
 export const list = query({
   args: {
@@ -67,17 +71,19 @@ export const list = query({
         (args.categoria === undefined || g.categoria === args.categoria),
     );
 
-    const { vehiculosById } = await cargarVehiculosConDueno(ctx);
+    const [{ vehiculosById }, cierres] = await Promise.all([cargarVehiculosConDueno(ctx), cargarCierres(ctx)]);
 
     const enriquecidos = await Promise.all(
       gastos.map(async (g) => {
         const veh = vehiculosById.get(g.vehiculoId);
         if (!veh || !veh.dueno) {
-          throw new Error("Vehículo o dueño no encontrado para el gasto");
+          throw new ConvexError("Vehículo o dueño no encontrado para el gasto");
         }
         const { dueno, ...vehiculo } = veh;
         const fotoUrl = g.fotoId ? await ctx.storage.getUrl(g.fotoId) : null;
-        return { ...g, vehiculo, dueno, fotoUrl };
+        // Cómo se pagó (la app esconde "Desmarcar" si lo pagó un efectivo automático)
+        const cerrado = g.categoria === "efectivo" || g.pagadoPorEmpresa ? null : cerradoPor(cierres, g);
+        return { ...g, vehiculo, dueno, fotoUrl, cerradoPor: cerrado };
       }),
     );
 
@@ -93,12 +99,12 @@ async function assertFotoExiste(
   fotoId: Id<"_storage">,
 ) {
   const meta = await ctx.db.system.get("_storage", fotoId);
-  if (!meta) throw new Error("La foto no existe en storage");
+  if (!meta) throw new ConvexError("La foto no existe en storage");
 }
 
 function validarMonto(monto: number) {
   if (!Number.isInteger(monto) || monto < 0) {
-    throw new Error("El monto debe ser un entero en CLP mayor o igual a 0");
+    throw new ConvexError("El monto debe ser un entero en CLP mayor o igual a 0");
   }
 }
 
@@ -107,7 +113,7 @@ function validarMonto(monto: number) {
 const CATEGORIAS_TALLER = new Set<Doc<"gastos">["categoria"]>(["cambio_aceite", "mantencion"]);
 function rechazarCategoriaTaller(categoria: Doc<"gastos">["categoria"]) {
   if (CATEGORIAS_TALLER.has(categoria)) {
-    throw new Error("Los cambios de aceite y mantenciones se registran en Taller, con el kilometraje");
+    throw new ConvexError("Los cambios de aceite y mantenciones se registran en Taller, con el kilometraje");
   }
 }
 
@@ -121,23 +127,22 @@ const MSG_EFECTIVO_EMPRESA = "El efectivo siempre lo recibe una persona, no la e
 
 /**
  * Cambiar quién pagó solo se puede mientras no esté liquidado: cargo abierto o
- * pagado por la empresa. Efectivo: solo si no se ha usado nada.
+ * pagado por la empresa. El efectivo ya usado se libera antes (update).
  */
 async function validarCambioPagador(ctx: MutationCtx, gasto: Doc<"gastos">) {
   if (gasto.categoria === "efectivo") {
-    if ((gasto.aplicado ?? 0) > 0) throw new Error(MSG_EFECTIVO_APLICADO);
     if (gasto.pagado) {
-      throw new Error("Este efectivo ya se usó: no se puede cambiar quién lo recibió");
+      throw new ConvexError("Este efectivo ya se usó: no se puede cambiar quién lo recibió");
     }
     return;
   }
   if (gasto.pagadoPorEmpresa || !gasto.pagado) return;
   if (await pagoQueCerro(ctx, { tabla: "gastos", doc: gasto })) {
-    throw new Error(
+    throw new ConvexError(
       "Este gasto ya se pagó desde el historial de pagos: deshaz ese pago en Inicio → Historial de pagos antes de cambiar quién lo pagó",
     );
   }
-  throw new Error("Este gasto está marcado como pagado: desmárcalo antes de cambiar quién lo pagó");
+  throw new ConvexError("Este gasto está marcado como pagado: desmárcalo antes de cambiar quién lo pagó");
 }
 
 export type NuevoGasto = {
@@ -169,7 +174,7 @@ export async function insertarGasto(
   rechazarCategoriaTaller(g.categoria);
   validarMonto(g.monto);
   const pagador = g.pagador === undefined ? undefined : normalizarPagador(g.pagador);
-  if (pagador === null && g.categoria === "efectivo") throw new Error(MSG_EFECTIVO_EMPRESA);
+  if (pagador === null && g.categoria === "efectivo") throw new ConvexError(MSG_EFECTIVO_EMPRESA);
   if (g.fotoId !== undefined) await assertFotoExiste(ctx, g.fotoId);
   const id = await ctx.db.insert("gastos", {
     vehiculoId: g.vehiculoId,
@@ -230,8 +235,9 @@ export const update = mutation({
   returns: v.null(),
   handler: async (ctx, { pin, id, pagador, ...campos }) => {
     requirePin(pin);
-    const gasto = await ctx.db.get("gastos", id);
-    if (!gasto) throw new Error("Gasto no encontrado");
+    const original = await ctx.db.get("gastos", id);
+    if (!original) throw new ConvexError("Gasto no encontrado");
+    let gasto = original;
 
     const patch: Partial<Omit<Doc<"gastos">, "_id" | "_creationTime">> = {};
     const vehiculoId = campos.vehiculoId ?? gasto.vehiculoId;
@@ -240,36 +246,46 @@ export const update = mutation({
     const pagadorActual = pagadorDe(gasto);
     const pagadorFinal = pagador === undefined ? pagadorActual : normalizarPagador(pagador);
     const cambiaPagador = pagadorFinal !== pagadorActual;
-    if (pagadorFinal === null && categoriaFinal === "efectivo") throw new Error(MSG_EFECTIVO_EMPRESA);
-    if (cambiaPagador) await validarCambioPagador(ctx, gasto);
-    if (pagadorFinal === null && campos.pagado === false) {
-      throw new Error("Lo pagó la empresa: no queda pendiente con nadie. Si lo pagó una persona, cambia quién lo pagó");
-    }
+    if (pagadorFinal === null && categoriaFinal === "efectivo") throw new ConvexError(MSG_EFECTIVO_EMPRESA);
+    if (campos.monto !== undefined) validarMonto(campos.monto);
 
-    // Efectivo ya usado para pagar: no se puede desarmar desde aquí
-    const aplicado = gasto.categoria === "efectivo" ? (gasto.aplicado ?? 0) : 0;
-    if (aplicado > 0) {
-      if (
-        (campos.categoria !== undefined && campos.categoria !== "efectivo") ||
-        (campos.monto !== undefined && campos.monto < aplicado) ||
-        (campos.pagado !== undefined && campos.pagado !== gasto.pagado)
-      ) {
-        throw new Error(MSG_EFECTIVO_APLICADO);
+    // Efectivo ya usado: si deja de ser efectivo de esa persona o queda por debajo de
+    // lo usado, se saca de los pagos que lo usaron; la conciliación del final vuelve
+    // a aplicar lo que alcance.
+    const aplicadoAntes = gasto.categoria === "efectivo" ? (gasto.aplicado ?? 0) : 0;
+    if (aplicadoAntes > 0) {
+      if (campos.pagado !== undefined && campos.pagado !== gasto.pagado) {
+        throw new ConvexError(MSG_EFECTIVO_AUTOMATICO);
+      }
+      const hasta =
+        categoriaFinal !== "efectivo" || cambiaPagador
+          ? 0
+          : campos.monto !== undefined && campos.monto < aplicadoAntes
+            ? campos.monto
+            : undefined;
+      if (hasta !== undefined) {
+        await liberarEfectivo(ctx, gasto, hasta);
+        gasto = (await ctx.db.get("gastos", id)) ?? gasto;
       }
     }
+
+    if (cambiaPagador) await validarCambioPagador(ctx, gasto);
+    if (pagadorFinal === null && campos.pagado === false) {
+      throw new ConvexError("Lo pagó la empresa: no queda pendiente con nadie. Si lo pagó una persona, cambia quién lo pagó");
+    }
+
+    const aplicado = gasto.categoria === "efectivo" ? (gasto.aplicado ?? 0) : 0;
     const cambiaEfectivo =
       campos.categoria !== undefined &&
       (campos.categoria === "efectivo") !== (gasto.categoria === "efectivo");
     if (cambiaEfectivo && gasto.pagado) {
-      throw new Error("El registro está pagado: desmárcalo antes de cambiarlo a o desde efectivo");
+      throw new ConvexError("El registro está pagado: desmárcalo antes de cambiarlo a o desde efectivo");
     }
-    if (
-      gasto.categoria !== "efectivo" &&
-      gasto.pagado &&
-      campos.pagado === false &&
-      (await pagoQueCerro(ctx, { tabla: "gastos", doc: gasto }))
-    ) {
-      throw new Error(MSG_DESHACER_PRIMERO);
+    // Desmarcar: si lo cerró una transferencia, sale de esa fila; si lo cerró un
+    // pago automático con efectivo, se rechaza con un mensaje claro.
+    if (gasto.categoria !== "efectivo" && gasto.pagado && campos.pagado === false) {
+      const p = await pagoQueCerro(ctx, { tabla: "gastos", doc: gasto });
+      if (p) await desmarcarCargo(ctx, p, { tabla: "gastos", id }, gasto.monto);
     }
 
     if (campos.vehiculoId !== undefined) {
@@ -292,7 +308,6 @@ export const update = mutation({
       patch.categoria = campos.categoria;
     }
     if (campos.monto !== undefined) {
-      validarMonto(campos.monto);
       patch.monto = campos.monto;
       // Efectivo usado en parte: queda abierto si ahora tiene saldo sin usar
       if (aplicado > 0) patch.pagado = campos.monto <= aplicado;
@@ -342,9 +357,13 @@ export const remove = mutation({
   handler: async (ctx, { pin, id }) => {
     requirePin(pin);
     const gasto = await ctx.db.get("gastos", id);
-    if (!gasto) throw new Error("Gasto no encontrado");
-    if (gasto.categoria === "efectivo" && (gasto.aplicado ?? 0) > 0) {
-      throw new Error(MSG_EFECTIVO_APLICADO);
+    if (!gasto) throw new ConvexError("Gasto no encontrado");
+    // Eliminar siempre se puede: primero se saca de los pagos del historial que lo usaron
+    if (gasto.categoria === "efectivo") {
+      if ((gasto.aplicado ?? 0) > 0) await liberarEfectivo(ctx, gasto, 0);
+    } else if (gasto.pagado && !gasto.pagadoPorEmpresa) {
+      const p = await pagoQueCerro(ctx, { tabla: "gastos", doc: gasto });
+      if (p) await quitarCargoEliminado(ctx, p, { tabla: "gastos", id }, gasto.monto);
     }
     // Un trabajo de Taller pagado por una persona queda sin gasto ligado
     const ligadas = await ctx.db
@@ -371,7 +390,7 @@ export const descartarFoto = mutation({
       .query("gastos")
       .withIndex("by_fotoId", (q) => q.eq("fotoId", fotoId))
       .first();
-    if (enUso) throw new Error("La foto está asociada a un gasto");
+    if (enUso) throw new ConvexError("La foto está asociada a un gasto");
     await borrarFotoSiHuerfana(ctx, fotoId);
     return null;
   },

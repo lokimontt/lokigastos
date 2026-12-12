@@ -1,5 +1,5 @@
 import { mutation, query } from "./_generated/server";
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import type { Doc } from "./_generated/dataModel";
 import { tipoVencimiento } from "./schema";
 import {
@@ -104,7 +104,7 @@ export function clasificarVencimiento(
 
 function validarAvisarDiasAntes(dias: number) {
   if (!Number.isInteger(dias) || dias < 0 || dias > 365) {
-    throw new Error("Los días de aviso deben ser un entero entre 0 y 365");
+    throw new ConvexError("Los días de aviso deben ser un entero entre 0 y 365");
   }
 }
 
@@ -154,11 +154,11 @@ export const list = query({
     const enriquecidos = rows.map((item) => {
       const veh = vehiculosById.get(item.vehiculoId);
       if (!veh) {
-        throw new Error("Vehículo o dueño no encontrado para el vencimiento");
+        throw new ConvexError("Vehículo o dueño no encontrado para el vencimiento");
       }
       const { dueno, ...vehiculo } = veh;
       if (!dueno) {
-        throw new Error("Vehículo o dueño no encontrado para el vencimiento");
+        throw new ConvexError("Vehículo o dueño no encontrado para el vencimiento");
       }
       const { diasRestantes, estado } = clasificarVencimiento(
         item.fechaVencimiento,
@@ -237,7 +237,7 @@ export const alertasResumen = query({
 
       const veh = vehiculosById.get(item.vehiculoId);
       if (!veh) {
-        throw new Error("Vehículo no encontrado para el vencimiento");
+        throw new ConvexError("Vehículo no encontrado para el vencimiento");
       }
 
       urgentes.push({
@@ -289,7 +289,7 @@ export const create = mutation({
 
     const titulo = args.titulo?.trim() || undefined;
     if (args.tipo === "otro" && !titulo) {
-      throw new Error("Indica un título para este vencimiento");
+      throw new ConvexError("Indica un título para este vencimiento");
     }
 
     return await ctx.db.insert("vencimientos", {
@@ -321,7 +321,7 @@ export const update = mutation({
   handler: async (ctx, { pin, id, ...campos }) => {
     requirePin(pin);
     const actual = await ctx.db.get("vencimientos", id);
-    if (!actual) throw new Error("Vencimiento no encontrado");
+    if (!actual) throw new ConvexError("Vencimiento no encontrado");
 
     const patch: Partial<Omit<Doc<"vencimientos">, "_id" | "_creationTime">> = {};
 
@@ -341,7 +341,7 @@ export const update = mutation({
     const tituloFinal =
       campos.titulo !== undefined ? patch.titulo : actual.titulo;
     if (tipoFinal === "otro" && !tituloFinal) {
-      throw new Error("Indica un título para este vencimiento");
+      throw new ConvexError("Indica un título para este vencimiento");
     }
 
     if (campos.fechaVencimiento !== undefined) {
@@ -376,7 +376,7 @@ export const renovar = mutation({
   handler: async (ctx, { pin, actor, id, nuevaFechaVencimiento, notas }) => {
     requirePin(pin);
     const prev = await ctx.db.get("vencimientos", id);
-    if (!prev) throw new Error("Vencimiento no encontrado");
+    if (!prev) throw new ConvexError("Vencimiento no encontrado");
     await getVehiculoOrThrow(ctx, prev.vehiculoId);
     parseFechaUTC(nuevaFechaVencimiento);
 
@@ -401,7 +401,7 @@ export const remove = mutation({
   handler: async (ctx, { pin, id }) => {
     requirePin(pin);
     const actual = await ctx.db.get("vencimientos", id);
-    if (!actual) throw new Error("Vencimiento no encontrado");
+    if (!actual) throw new ConvexError("Vencimiento no encontrado");
     await ctx.db.delete("vencimientos", id);
     return null;
   },

@@ -1,4 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react'
+import { errMsg, esErrorDePin } from '../lib/format'
 
 type Props = {
   children: ReactNode
@@ -35,7 +36,7 @@ export class PinErrorBoundary extends Component<Props, State> {
       return (
         <div className="card">
           <div className="section-title">Ocurrió un error</div>
-          <p className="hint">{error.message}</p>
+          <p className="hint">{errMsg(error)}</p>
           <button className="btn" onClick={() => this.setState({ error: null })}>
             Reintentar
           </button>
@@ -45,9 +46,4 @@ export class PinErrorBoundary extends Component<Props, State> {
     if (error) return null
     return this.props.children
   }
-}
-
-function esErrorDePin(error: Error): boolean {
-  const msg = error?.message ?? ''
-  return msg.includes('PIN incorrecto') || msg.includes('APP_PIN no configurado')
 }

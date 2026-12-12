@@ -1,6 +1,6 @@
 import { internalMutation, mutation, query } from "./_generated/server";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
-import { v, type Infer } from "convex/values";
+import { ConvexError, v, type Infer } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import { actorDe, cargarVehiculosConDueno, hoyChile, mesDe, parseFechaUTC, pinArgs, requirePin } from "./lib";
 import { consumoPago, tipoPago } from "./schema";
@@ -39,7 +39,7 @@ export function pagadorDe(g: Doc<"gastos">): string | null {
 export function normalizarPagador(pagador: string | null): string | null {
   if (pagador === null) return null;
   const nombre = pagador.trim();
-  if (!nombre) throw new Error("Elige quién lo pagó");
+  if (!nombre) throw new ConvexError("Elige quién lo pagó");
   return nombre;
 }
 
@@ -301,7 +301,7 @@ type PlanPersona = {
 /** Nombre de persona recibido de la web, sin espacios sobrantes. */
 function limpiarPersona(persona: string): string {
   const nombre = persona.trim();
-  if (!nombre) throw new Error("Elige a quién pagarle");
+  if (!nombre) throw new ConvexError("Elige a quién pagarle");
   return nombre;
 }
 
@@ -315,9 +315,9 @@ async function planPago(ctx: Ctx, alcance: AlcancePago): Promise<PlanPersona[]> 
     incluye = () => true;
   } else {
     const { vehiculoIds, mes } = alcance;
-    if (vehiculoIds.length === 0) throw new Error("Elige al menos un vehículo");
-    if (vehiculoIds.length > 100) throw new Error("Demasiados vehículos en un solo pago");
-    if (mes !== undefined && !/^\d{4}-\d{2}$/.test(mes)) throw new Error("Mes inválido");
+    if (vehiculoIds.length === 0) throw new ConvexError("Elige al menos un vehículo");
+    if (vehiculoIds.length > 100) throw new ConvexError("Demasiados vehículos en un solo pago");
+    if (mes !== undefined && !/^\d{4}-\d{2}$/.test(mes)) throw new ConvexError("Mes inválido");
     const set = new Set<string>(vehiculoIds);
     pendientes = await cargarPendientes(ctx);
     incluye = (c) => set.has(c.doc.vehiculoId) && (mes === undefined || c.doc.mes === mes);
@@ -352,7 +352,7 @@ async function planPersona(ctx: Ctx, persona: string): Promise<PlanPersona[]> {
     .query("personas")
     .withIndex("by_nombre", (q) => q.eq("nombre", nombre))
     .first();
-  throw new Error(
+  throw new ConvexError(
     existe || nombre === PERSONA_DEFAULT
       ? `No hay nada pendiente de pagarle a ${nombre}`
       : `No existe la persona "${nombre}"`,
@@ -469,7 +469,7 @@ export const pagarPersona = mutation({
 
 function validarMontoPositivo(monto: number) {
   if (!Number.isInteger(monto) || monto <= 0) {
-    throw new Error("El monto debe ser un entero en CLP mayor a 0");
+    throw new ConvexError("El monto debe ser un entero en CLP mayor a 0");
   }
 }
 
@@ -486,7 +486,7 @@ export const abonar = mutation({
   handler: async (ctx, args) => {
     requirePin(args.pin);
     const persona = args.persona.trim();
-    if (!persona) throw new Error("Falta la persona");
+    if (!persona) throw new ConvexError("Falta la persona");
     validarMontoPositivo(args.monto);
     parseFechaUTC(args.fecha);
     await ctx.db.insert("pagos", {
@@ -525,7 +525,7 @@ export const entregarEfectivo = mutation({
       consumos.push({ tipo: "gasto", id: c.doc._id, monto: c.restante });
     }
     const monto = consumos.reduce((s, c) => s + c.monto, 0);
-    if (monto <= 0) throw new Error("No hay efectivo por entregar a ese dueño");
+    if (monto <= 0) throw new ConvexError("No hay efectivo por entregar a ese dueño");
     await persistirConsumos(ctx, consumos);
     const fecha = hoyChile();
     await ctx.db.insert("pagos", {
@@ -594,6 +594,18 @@ export const historial = query({
   },
 });
 
+/** Reabre los cargos de un pago del historial, devuelve el crédito que usó y borra la fila. */
+export async function revertirPago(ctx: MutationCtx, p: Doc<"pagos">) {
+  for (const aid of p.arriendoIds) {
+    if (await ctx.db.get("arriendos", aid)) await ctx.db.patch("arriendos", aid, { pagado: false });
+  }
+  for (const gid of p.gastoIds) {
+    if (await ctx.db.get("gastos", gid)) await ctx.db.patch("gastos", gid, { pagado: false });
+  }
+  await restaurarConsumos(ctx, p.consumos);
+  await ctx.db.delete("pagos", p._id);
+}
+
 /**
  * Revierte un pago del historial: reabre sus cargos y devuelve el crédito usado.
  * No concilia después (volvería a cerrar lo mismo); el próximo registro lo hará.
@@ -604,20 +616,13 @@ export const deshacer = mutation({
   handler: async (ctx, { pin, id }) => {
     requirePin(pin);
     const p = await ctx.db.get("pagos", id);
-    if (!p) throw new Error("Pago no encontrado");
+    if (!p) throw new ConvexError("Pago no encontrado");
     if (p.tipo === "abono" && (p.aplicado ?? 0) > 0) {
-      throw new Error(
+      throw new ConvexError(
         "Este abono ya se usó para pagar registros: deshaz primero los pagos que lo usaron",
       );
     }
-    for (const aid of p.arriendoIds) {
-      if (await ctx.db.get("arriendos", aid)) await ctx.db.patch("arriendos", aid, { pagado: false });
-    }
-    for (const gid of p.gastoIds) {
-      if (await ctx.db.get("gastos", gid)) await ctx.db.patch("gastos", gid, { pagado: false });
-    }
-    await restaurarConsumos(ctx, p.consumos);
-    await ctx.db.delete("pagos", id);
+    await revertirPago(ctx, p);
     return null;
   },
 });
@@ -644,8 +649,193 @@ export async function pagoQueCerro(
   return null;
 }
 
-export const MSG_DESHACER_PRIMERO =
-  "Este registro se pagó desde el historial de pagos: deshaz ese pago en Inicio → Historial de pagos";
+/** Cómo quedó pagado un cargo, para la lista (qué botones mostrar). */
+export type CerradoPor = "efectivo" | "transferencia" | "manual" | null;
+
+/**
+ * Qué tipo de pago cerró cada cargo (id → "efectivo" | "transferencia"). Lee una
+ * sola vez las filas que cierran cargos, para no buscar el pago fila por fila.
+ */
+export async function cargarCierres(ctx: Ctx): Promise<Map<string, "efectivo" | "transferencia">> {
+  const [automaticos, transferencias] = await Promise.all(
+    (["efectivo", "transferencia"] as const).map((tipo) =>
+      ctx.db
+        .query("pagos")
+        .withIndex("by_tipo_and_persona", (q) => q.eq("tipo", tipo))
+        .collect(),
+    ),
+  );
+  const filas = [...automaticos, ...transferencias].sort((a, b) => a._creationTime - b._creationTime);
+  const cierres = new Map<string, "efectivo" | "transferencia">();
+  for (const p of filas) {
+    if (p.tipo !== "efectivo" && p.tipo !== "transferencia") continue;
+    for (const id of [...p.arriendoIds, ...p.gastoIds]) cierres.set(id, p.tipo);
+  }
+  return cierres;
+}
+
+/** null = no está pagado (o no aplica); "manual" = marcado a mano, sin fila en el historial. */
+export function cerradoPor(
+  cierres: Map<string, "efectivo" | "transferencia">,
+  doc: { _id: string; pagado: boolean },
+): CerradoPor {
+  if (!doc.pagado) return null;
+  return cierres.get(doc._id) ?? "manual";
+}
+
+/** Cargo de un pago del historial (arriendo o gasto), por id. */
+export type RefCargo = { tabla: "arriendos"; id: Id<"arriendos"> } | { tabla: "gastos"; id: Id<"gastos"> };
+
+function sinCargo(p: Doc<"pagos">, cargo: RefCargo) {
+  return {
+    arriendoIds: cargo.tabla === "arriendos" ? p.arriendoIds.filter((id) => id !== cargo.id) : p.arriendoIds,
+    gastoIds: cargo.tabla === "gastos" ? p.gastoIds.filter((id) => id !== cargo.id) : p.gastoIds,
+  };
+}
+
+/**
+ * Saca `monto` de los consumos de un pago, del último hacia atrás. Devuelve lo que
+ * queda en el pago y lo que hay que devolver a cada crédito (restaurarConsumos).
+ */
+export function recortarConsumos(
+  consumos: Consumo[],
+  monto: number,
+): { quedan: Consumo[]; devueltos: Consumo[] } {
+  const quedan = consumos.map((c) => ({ ...c }));
+  const devueltos: Consumo[] = [];
+  let falta = monto;
+  for (let i = quedan.length - 1; i >= 0 && falta > 0; i--) {
+    const usar = Math.min(quedan[i].monto, falta);
+    if (usar <= 0) continue;
+    quedan[i].monto -= usar;
+    falta -= usar;
+    devueltos.push({ ...quedan[i], monto: usar });
+  }
+  return { quedan: quedan.filter((c) => c.monto > 0), devueltos };
+}
+
+/** Mensaje al intentar desmarcar un cargo que pagó un pago automático (efectivo/abono). */
+export function msgPagadoConCredito(p: Doc<"pagos">): string {
+  return p.consumos.some((c) => c.tipo === "gasto")
+    ? `Se pagó con efectivo que recibió ${p.persona}. Para cambiarlo, elimina o corrige ese efectivo.`
+    : `Se pagó con un abono a ${p.persona}. Para cambiarlo, deshaz ese pago en Inicio → Historial de pagos.`;
+}
+
+/**
+ * "Desmarcar" un cargo pagado por una transferencia: el cargo sale de esa fila y su
+ * importe se descuenta de lo transferido (mínimo 0). Si el importe era más que lo
+ * transferido, el resto se pagó con crédito (abono/efectivo): eso vuelve a la persona.
+ * La fila se borra si queda sin cargos ni créditos. Un cargo que cerró un pago
+ * automático (efectivo/abono) no se desmarca: se corrige ese efectivo.
+ * No concilia: el que llama deja el cargo pendiente y concilia después.
+ */
+export async function desmarcarCargo(ctx: MutationCtx, p: Doc<"pagos">, cargo: RefCargo, importe: number) {
+  if (p.tipo !== "transferencia") throw new ConvexError(msgPagadoConCredito(p));
+  const ids = sinCargo(p, cargo);
+  const { quedan, devueltos } = recortarConsumos(p.consumos, Math.max(0, importe - p.monto));
+  await restaurarConsumos(ctx, devueltos);
+  if (ids.arriendoIds.length + ids.gastoIds.length === 0 && quedan.length === 0) {
+    await ctx.db.delete("pagos", p._id);
+    return;
+  }
+  await ctx.db.patch("pagos", p._id, { ...ids, consumos: quedan, monto: Math.max(0, p.monto - importe) });
+}
+
+/**
+ * Se elimina un cargo pagado: sale del pago que lo cerró.
+ * - Pago automático (efectivo): su importe vuelve a los créditos que usó (del último
+ *   hacia atrás, el efectivo queda con saldo otra vez) y baja el monto de la fila;
+ *   si la fila queda sin cargos se borra devolviendo lo que quede.
+ * - Transferencia: solo se quita el cargo; la plata ya se transfirió (monto y
+ *   créditos usados no cambian).
+ * No concilia: el que llama borra el cargo y concilia después.
+ */
+export async function quitarCargoEliminado(ctx: MutationCtx, p: Doc<"pagos">, cargo: RefCargo, importe: number) {
+  const ids = sinCargo(p, cargo);
+  const sinCargos = ids.arriendoIds.length + ids.gastoIds.length === 0;
+  if (p.tipo === "efectivo") {
+    const { quedan, devueltos } = recortarConsumos(p.consumos, importe);
+    await restaurarConsumos(ctx, devueltos);
+    if (sinCargos) {
+      await restaurarConsumos(ctx, quedan);
+      await ctx.db.delete("pagos", p._id);
+      return;
+    }
+    await ctx.db.patch("pagos", p._id, { ...ids, consumos: quedan, monto: Math.max(0, p.monto - importe) });
+    return;
+  }
+  if (sinCargos && p.consumos.length === 0 && p.monto <= 0) {
+    await ctx.db.delete("pagos", p._id);
+    return;
+  }
+  await ctx.db.patch("pagos", p._id, ids);
+}
+
+/** Lo que un pago usó de un efectivo dado. */
+const usadoDe = (p: Doc<"pagos">, gastoId: Id<"gastos">) =>
+  p.consumos.reduce((s, c) => (c.tipo === "gasto" && c.id === gastoId ? s + c.monto : s), 0);
+
+/** Consumos de un pago con `monto` menos de un efectivo dado (del último hacia atrás). */
+function descontarDe(consumos: Consumo[], gastoId: Id<"gastos">, monto: number): Consumo[] {
+  const res = consumos.map((c) => ({ ...c }));
+  let falta = monto;
+  for (let i = res.length - 1; i >= 0 && falta > 0; i--) {
+    const c = res[i];
+    if (c.tipo !== "gasto" || c.id !== gastoId) continue;
+    const usar = Math.min(c.monto, falta);
+    c.monto -= usar;
+    falta -= usar;
+  }
+  return res.filter((c) => c.monto > 0);
+}
+
+/**
+ * Deja un efectivo con a lo más `hasta` aplicado (0 al eliminarlo o cuando deja de
+ * ser efectivo de esa persona), sacándolo de los pagos del historial que lo usaron:
+ * 1. Pagos automáticos (tipo efectivo): se revierten enteros. Sus cargos vuelven a
+ *    pendiente y los demás créditos que usaron vuelven a la persona; la conciliación
+ *    que hace el que llama vuelve a pagar lo que alcance.
+ * 2. Entregas al dueño: se descuenta lo de este efectivo del consumo y del monto
+ *    entregado (el resto del efectivo sí se entregó); sin consumos la fila se borra.
+ * 3. Transferencias: solo se quita lo de este efectivo de sus consumos. Los cargos
+ *    siguen pagados: se liquidaron en ese momento y revertirlos reabriría cargos que
+ *    se pagaron de verdad con plata transferida. El monto transferido no cambia
+ *    (no se movió más plata).
+ * No concilia: el que llama aplica el cambio al efectivo y concilia a la persona.
+ */
+export async function liberarEfectivo(ctx: MutationCtx, gasto: Doc<"gastos">, hasta: number) {
+  const usos = (
+    await ctx.db
+      .query("pagos")
+      .withIndex("by_persona", (q) => q.eq("persona", personaDe(gasto)))
+      .collect()
+  ).filter((p) => usadoDe(p, gasto._id) > 0);
+
+  for (const p of usos) {
+    if (p.tipo === "efectivo") await revertirPago(ctx, p);
+  }
+  let aplicado = (await ctx.db.get("gastos", gasto._id))?.aplicado ?? 0;
+  for (const tipo of ["entrega", "transferencia"] as const) {
+    // Del más nuevo al más antiguo
+    for (const p of usos.filter((u) => u.tipo === tipo).reverse()) {
+      if (aplicado <= hasta) break;
+      const quitar = Math.min(usadoDe(p, gasto._id), aplicado - hasta);
+      const consumos = descontarDe(p.consumos, gasto._id, quitar);
+      const monto = tipo === "entrega" ? Math.max(0, p.monto - quitar) : p.monto;
+      if (consumos.length === 0 && p.arriendoIds.length + p.gastoIds.length === 0 && monto <= 0) {
+        await ctx.db.delete("pagos", p._id);
+      } else {
+        await ctx.db.patch("pagos", p._id, { consumos, monto });
+      }
+      await restaurarConsumos(ctx, [{ tipo: "gasto", id: gasto._id, monto: quitar }]);
+      aplicado -= quitar;
+    }
+  }
+  // Datos antiguos sin fila que lo respalde: se ajusta igual
+  if (aplicado > hasta) {
+    await ctx.db.patch("gastos", gasto._id, { aplicado: hasta > 0 ? hasta : undefined, pagado: false });
+  }
+}
 
 /** Concilia a todas las personas con algo abierto (migración tras el despliegue). */
 export const conciliarTodo = internalMutation({

@@ -2,6 +2,7 @@ import { useRef, useState, type FormEvent } from 'react'
 import { useConvex } from 'convex/react'
 import { api } from '../../convex/_generated/api'
 import { usePin } from '../lib/pin'
+import { esErrorDePin } from '../lib/format'
 
 const LARGO = 4
 
@@ -26,8 +27,9 @@ export function Login() {
         setValor('')
         inputRef.current?.focus()
       }
-    } catch {
-      setError('No se pudo verificar el PIN. Revisa tu conexión.')
+    } catch (err) {
+      // En producción el texto llega en ConvexError.data (el mensaje sale como "Server Error")
+      setError(esErrorDePin(err) ? 'PIN incorrecto. Intenta de nuevo.' : 'No se pudo verificar el PIN. Revisa tu conexión.')
     } finally {
       setCargando(false)
     }

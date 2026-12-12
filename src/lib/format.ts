@@ -1,3 +1,5 @@
+import { ConvexError } from 'convex/values'
+
 export function clp(n: number): string {
   return '$' + Math.round(n).toLocaleString('es-CL')
 }
@@ -40,13 +42,44 @@ export function calcDias(inicio: string, termino: string): number {
   return Math.max(1, Math.round((b - a) / 864e5))
 }
 
+const MSG_ERROR_SERVIDOR = 'No se pudo completar. Intenta de nuevo.'
+
+/** Texto de un error que el backend lanzó con ConvexError (string), si lo es. */
+function datosConvexError(e: unknown): string | null {
+  if (e instanceof ConvexError && typeof e.data === 'string') return e.data
+  // Por si llega de otra copia del paquete: mismo contrato, sin instanceof
+  if (e instanceof Error && e.name === 'ConvexError' && 'data' in e && typeof e.data === 'string') return e.data
+  return null
+}
+
+/** Mensaje legible para un error de Convex (o cualquier otro). */
 export function errMsg(e: unknown): string {
+  const data = datosConvexError(e)
+  if (data !== null) return data
   if (e instanceof Error) {
-    // Convex envuelve el mensaje con "Uncaught Error: ..." y stack; nos quedamos con la primera línea útil.
-    const m = e.message.split('\n').find((l) => l.trim()) ?? e.message
-    return m.replace(/^Uncaught (Convex)?Error:\s*/, '').replace(/^\[CONVEX [^\]]+\]\s*/, '')
+    // Convex envuelve el mensaje con "[CONVEX M(...)] [Request ID: ...] Uncaught Error: ..." y
+    // stack; nos quedamos con la primera línea útil y sin ese ruido.
+    const linea = e.message.split('\n').find((l) => l.trim()) ?? e.message
+    let m = linea.trim()
+    for (let prev = ''; prev !== m; ) {
+      prev = m
+      m = m
+        .replace(/^\[CONVEX [^\]]*\]\s*/, '')
+        .replace(/^\[Request ID: [^\]]*\]\s*/, '')
+        .replace(/^Uncaught (Convex)?Error:\s*/, '')
+        .trim()
+    }
+    // En producción Convex oculta el mensaje de los Error comunes
+    if (!m || /^Server Error$/i.test(m)) return MSG_ERROR_SERVIDOR
+    return m
   }
   return String(e)
+}
+
+/** true si el error es "PIN incorrecto" o "APP_PIN no configurado" (por ConvexError.data o por mensaje). */
+export function esErrorDePin(e: unknown): boolean {
+  const textos = [datosConvexError(e), e instanceof Error ? e.message : null]
+  return textos.some((t) => t !== null && (t.includes('PIN incorrecto') || t.includes('APP_PIN no configurado')))
 }
 
 /** Suma `n` días a una fecha 'YYYY-MM-DD' (hora local). */

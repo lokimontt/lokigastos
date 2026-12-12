@@ -1,5 +1,5 @@
 import { mutation, query } from "./_generated/server";
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import { CONFIG_KEY, getTarifas, tarifasValidator, pinArgs, requirePin } from "./lib";
 
 export const get = query({
@@ -18,7 +18,7 @@ export const set = mutation({
     requirePin(args.pin);
     for (const t of [args.tarifaDia, args.tarifaLavado]) {
       if (!Number.isInteger(t) || t < 0) {
-        throw new Error("Las tarifas deben ser enteros en CLP mayores o iguales a 0");
+        throw new ConvexError("Las tarifas deben ser enteros en CLP mayores o iguales a 0");
       }
     }
     const existing = await ctx.db

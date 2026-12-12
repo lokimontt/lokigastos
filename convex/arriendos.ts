@@ -1,5 +1,5 @@
 import { mutation, query } from "./_generated/server";
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import {
   actorDe,
@@ -12,7 +12,15 @@ import {
   pinArgs,
   requirePin,
 } from "./lib";
-import { conciliarPersona, MSG_DESHACER_PRIMERO, pagoQueCerro, personaDe } from "./pagos";
+import {
+  cargarCierres,
+  cerradoPor,
+  conciliarPersona,
+  desmarcarCargo,
+  pagoQueCerro,
+  personaDe,
+  quitarCargoEliminado,
+} from "./pagos";
 import { insertarCobro, validarMontoCobro } from "./cobros";
 import { insertarGasto } from "./gastos";
 
@@ -72,13 +80,13 @@ export const list = query({
       }),
     );
 
-    const { vehiculosById } = await cargarVehiculosConDueno(ctx);
+    const [{ vehiculosById }, cierres] = await Promise.all([cargarVehiculosConDueno(ctx), cargarCierres(ctx)]);
 
     return arriendos
       .map((a) => {
         const veh = vehiculosById.get(a.vehiculoId);
         if (!veh || !veh.dueno) {
-          throw new Error("Vehículo o dueño no encontrado para el arriendo");
+          throw new ConvexError("Vehículo o dueño no encontrado para el arriendo");
         }
         const { dueno, ...vehiculo } = veh;
         const l = ligados.get(a._id);
@@ -99,6 +107,8 @@ export const list = query({
             transferido: c.transferido,
           })),
           efectivoCliente: l?.efectivoCliente ?? 0,
+          // Cómo se pagó (la app esconde "Desmarcar" si lo pagó un efectivo automático)
+          cerradoPor: cerradoPor(cierres, a),
         };
       })
       .sort((a, b) => {
@@ -110,7 +120,7 @@ export const list = query({
 
 function normalizarPersona(persona: string): string {
   const nombre = persona.trim();
-  if (!nombre) throw new Error("Elige quién hizo la entrega");
+  if (!nombre) throw new ConvexError("Elige quién hizo la entrega");
   return nombre;
 }
 
@@ -156,7 +166,7 @@ export const create = mutation({
       validarMontoCobro(cobro.monto);
       if (cobro.medio === "efectivo") {
         recibio = cobro.recibio === undefined ? personaDe({ senderNombre: persona }) : cobro.recibio.trim();
-        if (!recibio) throw new Error("Elige quién recibió el efectivo");
+        if (!recibio) throw new ConvexError("Elige quién recibió el efectivo");
       }
     }
     const id = await ctx.db.insert("arriendos", {
@@ -220,18 +230,18 @@ export const update = mutation({
   handler: async (ctx, { pin, id, persona, ...campos }) => {
     requirePin(pin);
     const arriendo = await ctx.db.get("arriendos", id);
-    if (!arriendo) throw new Error("Arriendo no encontrado");
+    if (!arriendo) throw new ConvexError("Arriendo no encontrado");
 
     const personaActual = personaDe(arriendo);
     const personaFinal = persona === undefined ? personaActual : normalizarPersona(persona);
     const cambiaPersona = personaFinal !== personaActual;
     if (cambiaPersona && arriendo.pagado) {
       if (await pagoQueCerro(ctx, { tabla: "arriendos", doc: arriendo })) {
-        throw new Error(
+        throw new ConvexError(
           "Este arriendo ya se pagó desde el historial de pagos: deshaz ese pago en Inicio → Historial de pagos antes de cambiar quién hizo la entrega",
         );
       }
-      throw new Error("Este arriendo está marcado como pagado: desmárcalo antes de cambiar quién hizo la entrega");
+      throw new ConvexError("Este arriendo está marcado como pagado: desmárcalo antes de cambiar quién hizo la entrega");
     }
 
     const patch: Partial<Omit<Doc<"arriendos">, "_id" | "_creationTime">> = {};
@@ -242,16 +252,15 @@ export const update = mutation({
       (campos.inicio !== undefined && campos.inicio !== arriendo.inicio) ||
       (campos.termino !== undefined && campos.termino !== arriendo.termino);
     if (arriendo.pagado && (cambiaVehiculo || cambiaFechas)) {
-      throw new Error(
+      throw new ConvexError(
         "El arriendo ya está pagado: no se puede cambiar vehículo ni fechas",
       );
     }
-    if (
-      arriendo.pagado &&
-      campos.pagado === false &&
-      (await pagoQueCerro(ctx, { tabla: "arriendos", doc: arriendo }))
-    ) {
-      throw new Error(MSG_DESHACER_PRIMERO);
+    // Desmarcar: si lo cerró una transferencia, sale de esa fila; si lo cerró un
+    // pago automático con efectivo, se rechaza con un mensaje claro.
+    if (arriendo.pagado && campos.pagado === false) {
+      const p = await pagoQueCerro(ctx, { tabla: "arriendos", doc: arriendo });
+      if (p) await desmarcarCargo(ctx, p, { tabla: "arriendos", id }, arriendo.comisionDias + arriendo.lavado);
     }
 
     if (cambiaVehiculo && campos.vehiculoId !== undefined) {
@@ -262,7 +271,7 @@ export const update = mutation({
         .withIndex("by_arriendo", (q) => q.eq("arriendoId", id))
         .collect();
       if (cobros.some((c) => c.transferido)) {
-        throw new Error(
+        throw new ConvexError(
           "El cobro de este arriendo ya se transfirió al dueño: no se puede cambiar el vehículo",
         );
       }
@@ -316,7 +325,12 @@ export const remove = mutation({
   handler: async (ctx, { pin, id }) => {
     requirePin(pin);
     const arriendo = await ctx.db.get("arriendos", id);
-    if (!arriendo) throw new Error("Arriendo no encontrado");
+    if (!arriendo) throw new ConvexError("Arriendo no encontrado");
+    // Pagado: sale del pago del historial que lo cerró (eliminar siempre se puede)
+    if (arriendo.pagado) {
+      const p = await pagoQueCerro(ctx, { tabla: "arriendos", doc: arriendo });
+      if (p) await quitarCargoEliminado(ctx, p, { tabla: "arriendos", id }, arriendo.comisionDias + arriendo.lavado);
+    }
     // Los gastos ligados se desligan (no se eliminan)
     const gastos = await ctx.db
       .query("gastos")

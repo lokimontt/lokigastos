@@ -1,5 +1,5 @@
 import { mutation, query } from "./_generated/server";
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import type { Id } from "./_generated/dataModel";
 import {
   cargarVehiculosConDueno,
@@ -19,7 +19,7 @@ export const list = query({
     return vehiculos
       .map((veh) => {
         const dueno = duenosById.get(veh.duenoId);
-        if (!dueno) throw new Error("Dueño no encontrado para el vehículo");
+        if (!dueno) throw new ConvexError("Dueño no encontrado para el vehículo");
         return { ...veh, dueno };
       })
       .sort((a, b) => {
@@ -39,7 +39,7 @@ async function assertPatenteLibre(
     .withIndex("by_patente", (q) => q.eq("patente", patente))
     .first();
   if (existente && existente._id !== exceptoId) {
-    throw new Error(`La patente ${patente} ya está registrada`);
+    throw new ConvexError(`La patente ${patente} ya está registrada`);
   }
 }
 
@@ -55,7 +55,7 @@ export const create = mutation({
   handler: async (ctx, args) => {
     requirePin(args.pin);
     const patente = normalizarPatente(args.patente);
-    if (!patente) throw new Error("La patente es obligatoria");
+    if (!patente) throw new ConvexError("La patente es obligatoria");
     await getDuenoOrThrow(ctx, args.duenoId);
     await assertPatenteLibre(ctx, patente);
     return await ctx.db.insert("vehiculos", {
@@ -91,7 +91,7 @@ export const update = mutation({
     }> = {};
     if (campos.patente !== undefined) {
       const patente = normalizarPatente(campos.patente);
-      if (!patente) throw new Error("La patente es obligatoria");
+      if (!patente) throw new ConvexError("La patente es obligatoria");
       await assertPatenteLibre(ctx, patente, id);
       patch.patente = patente;
     }
@@ -120,28 +120,28 @@ export const remove = mutation({
       .withIndex("by_vehiculo", (q) => q.eq("vehiculoId", id))
       .first();
     if (arriendo) {
-      throw new Error("No se puede eliminar: el vehículo tiene arriendos");
+      throw new ConvexError("No se puede eliminar: el vehículo tiene arriendos");
     }
     const gasto = await ctx.db
       .query("gastos")
       .withIndex("by_vehiculo", (q) => q.eq("vehiculoId", id))
       .first();
     if (gasto) {
-      throw new Error("No se puede eliminar: el vehículo tiene gastos");
+      throw new ConvexError("No se puede eliminar: el vehículo tiene gastos");
     }
     const mantencion = await ctx.db
       .query("mantenciones")
       .withIndex("by_vehiculo", (q) => q.eq("vehiculoId", id))
       .first();
     if (mantencion) {
-      throw new Error("No se puede eliminar: el vehículo tiene historial mecánico");
+      throw new ConvexError("No se puede eliminar: el vehículo tiene historial mecánico");
     }
     const vencimiento = await ctx.db
       .query("vencimientos")
       .withIndex("by_vehiculo", (q) => q.eq("vehiculoId", id))
       .first();
     if (vencimiento) {
-      throw new Error("No se puede eliminar: el vehículo tiene vencimientos registrados");
+      throw new ConvexError("No se puede eliminar: el vehículo tiene vencimientos registrados");
     }
     await ctx.db.delete("vehiculos", id);
     return null;

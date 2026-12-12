@@ -1,6 +1,6 @@
 import { internalMutation, mutation, query } from "./_generated/server";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import type { Doc } from "./_generated/dataModel";
 import { pinArgs, requirePin } from "./lib";
 
@@ -56,11 +56,11 @@ export const create = mutation({
   handler: async (ctx, { pin, nombre }) => {
     requirePin(pin);
     const limpio = nombre.trim().replace(/\s+/g, " ");
-    if (!limpio) throw new Error("Escribe el nombre de la persona");
-    if (limpio.length > 40) throw new Error("El nombre es muy largo (máximo 40 letras)");
+    if (!limpio) throw new ConvexError("Escribe el nombre de la persona");
+    if (limpio.length > 40) throw new ConvexError("El nombre es muy largo (máximo 40 letras)");
     const existente = await buscarPorNombre(ctx, limpio);
     if (existente) {
-      if (existente.activo) throw new Error(`Ya existe una persona llamada ${existente.nombre}`);
+      if (existente.activo) throw new ConvexError(`Ya existe una persona llamada ${existente.nombre}`);
       await ctx.db.patch("personas", existente._id, { activo: true });
       return existente._id;
     }
@@ -74,7 +74,7 @@ export const setActivo = mutation({
   handler: async (ctx, { pin, id, activo }) => {
     requirePin(pin);
     const persona = await ctx.db.get("personas", id);
-    if (!persona) throw new Error("Persona no encontrada");
+    if (!persona) throw new ConvexError("Persona no encontrada");
     await ctx.db.patch("personas", id, { activo });
     return null;
   },
