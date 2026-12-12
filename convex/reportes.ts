@@ -175,7 +175,7 @@ export const resumen = query({
     ),
   }),
   handler: async (ctx, args) => {
-    requirePin(args.pin, "gastos");
+    requirePin(args.pin);
     const { arriendos, gastos, porVehiculo } = await acumularPorVehiculo(
       ctx,
       args.mes,
@@ -202,6 +202,18 @@ export const resumen = query({
       return p;
     };
 
+    const fueraDePersonas = (): AcumPersona => ({
+      nombre: "",
+      dias: 0,
+      comisionDias: 0,
+      lavado: 0,
+      totalComision: 0,
+      gastos: 0,
+      efectivo: 0,
+      total: 0,
+      pendiente: 0,
+    });
+
     let totalDias = 0;
     let comisionDias = 0;
     let comisionLavado = 0;
@@ -227,7 +239,8 @@ export const resumen = query({
     const porCat = new Map<Doc<"gastos">["categoria"], number>();
     for (const g of gastos) {
       porCat.set(g.categoria, (porCat.get(g.categoria) ?? 0) + g.monto);
-      const p = getPersona(g.senderNombre);
+      // Pagado por la empresa: suma al total pero no es de ninguna persona
+      const p = g.pagadoPorEmpresa ? fueraDePersonas() : getPersona(g.senderNombre);
       if (g.categoria === "efectivo") {
         totalEfectivo += g.monto;
         p.efectivo += g.monto;
@@ -348,7 +361,7 @@ export const pendientes = query({
     ),
   }),
   handler: async (ctx, { pin, mes }) => {
-    requirePin(pin, "gastos");
+    requirePin(pin);
     const [pendientesPorPersona, { vehiculosById }] = await Promise.all([
       cargarPendientes(ctx),
       cargarVehiculosConDueno(ctx),
@@ -509,7 +522,7 @@ export const porDueno = query({
     }),
   ),
   handler: async (ctx, args) => {
-    requirePin(args.pin, "gastos");
+    requirePin(args.pin);
     const { porVehiculo, vehiculosById } = await acumularPorVehiculo(
       ctx,
       args.mes,
@@ -595,7 +608,7 @@ export const mesesDisponibles = query({
   args: { pin: v.string() },
   returns: v.array(v.string()),
   handler: async (ctx, args) => {
-    requirePin(args.pin, "gastos");
+    requirePin(args.pin);
     const [arriendos, gastos, cobros] = await Promise.all([
       ctx.db.query("arriendos").withIndex("by_mes").collect(),
       ctx.db.query("gastos").withIndex("by_mes").collect(),

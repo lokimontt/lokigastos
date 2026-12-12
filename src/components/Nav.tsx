@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
-import type { Tab } from '../lib/roles'
+
+export type Tab = 'resumen' | 'arriendos' | 'gastos' | 'mecanica' | 'vehiculos' | 'duenos'
 
 const TABS: { id: Tab; label: string; icon: ReactNode }[] = [
   {
@@ -58,22 +59,10 @@ const TABS: { id: Tab; label: string; icon: ReactNode }[] = [
   },
 ]
 
-export function Nav({
-  tab,
-  tabs,
-  onChange,
-  alertasCount = 0,
-}: {
-  tab: Tab
-  tabs: Tab[]
-  onChange: (t: Tab) => void
-  alertasCount?: number
-}) {
-  // Con una sola sección (rol taller) la barra no aporta nada.
-  if (tabs.length <= 1) return null
+export function Nav({ tab, onChange, alertasCount = 0 }: { tab: Tab; onChange: (t: Tab) => void; alertasCount?: number }) {
   return (
     <nav className="nav" aria-label="Secciones">
-      {TABS.filter((t) => tabs.includes(t.id)).map((t) => (
+      {TABS.map((t) => (
         <button
           key={t.id}
           type="button"

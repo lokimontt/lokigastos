@@ -236,6 +236,7 @@ export function Transferencias({ mes, periodo }: { mes: string; periodo: string 
                 <ItemMeta>
                   <span>{fechaCorta(c.fecha)}</span>
                   {c.descripcion && <span>{c.descripcion}</span>}
+                  {c.registradoPor && <span>Registró: {c.registradoPor}</span>}
                 </ItemMeta>
                 <ItemStats
                   items={[

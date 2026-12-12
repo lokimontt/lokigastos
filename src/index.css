@@ -16,7 +16,15 @@ button{cursor:pointer;touch-action:manipulation}
 .topbar-logo{border-radius:6px;display:block}
 .topbar-right{display:flex;align-items:center;gap:4px}
 .topbar-date{font-size:12px;color:#888;text-transform:capitalize;white-space:nowrap}
-.topbar-user{font-size:12px;font-weight:600;color:#555;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:110px;margin-right:6px}
+.topbar-user{font-size:12px;font-weight:600;color:#555;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:120px;min-height:44px;padding:0 8px;margin-right:2px;border:0.5px solid #ddd;border-radius:999px;background:#fff;line-height:1}
+.topbar-user::before{content:"👤 ";font-size:11px}
+
+/* Perfil "¿Quién eres?" */
+.personas{display:flex;flex-direction:column;gap:8px;text-align:left}
+.persona-row{display:flex;gap:8px;align-items:center}
+.persona-row input{flex:1;min-width:0}
+.persona-btn{flex:1;justify-content:flex-start}
+.registro{font-size:12px;color:#888;margin-top:4px;overflow-wrap:anywhere}
 
 /* Icon button (44px target) */
 .icon-btn{width:44px;height:44px;display:inline-flex;align-items:center;justify-content:center;border:0;background:transparent;border-radius:10px;color:#555}

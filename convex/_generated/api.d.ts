@@ -21,6 +21,7 @@ import type * as http from "../http.js";
 import type * as lib from "../lib.js";
 import type * as mantenciones from "../mantenciones.js";
 import type * as pagos from "../pagos.js";
+import type * as personas from "../personas.js";
 import type * as receiptOcr from "../receiptOcr.js";
 import type * as reportes from "../reportes.js";
 import type * as seed from "../seed.js";
@@ -49,6 +50,7 @@ declare const fullApi: ApiFromModules<{
   lib: typeof lib;
   mantenciones: typeof mantenciones;
   pagos: typeof pagos;
+  personas: typeof personas;
   receiptOcr: typeof receiptOcr;
   reportes: typeof reportes;
   seed: typeof seed;

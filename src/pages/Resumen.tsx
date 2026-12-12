@@ -652,6 +652,7 @@ function Historial({ mes, periodo }: { mes: string; periodo: string }) {
                     <span>{p.aplicado >= p.monto ? 'usado completo' : `usado ${clp(p.aplicado)}`}</span>
                   )}
                   {p.dueno && <span>a {p.dueno}</span>}
+                  {p.registradoPor ? <span>Registró: {p.registradoPor}</span> : p.tipo === 'efectivo' && <span>Automático</span>}
                 </ItemMeta>
                 {p.nota && <div className="item-desc">{p.nota}</div>}
               </ItemCard>

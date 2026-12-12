@@ -4,11 +4,17 @@ import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import { tipoMantencion } from "./schema";
 import {
+  actorDe,
+  borrarFotoSiHuerfana,
   cargarVehiculosConDueno,
   getVehiculoOrThrow,
+  hoyChile,
+  mesDe,
   parseFechaUTC,
+  pinArgs,
   requirePin,
 } from "./lib";
+import { conciliarPersona, normalizarPagador, pagadorDe } from "./pagos";
 
 const duenoDocValidator = v.object({
   _id: v.id("duenos"),
@@ -43,10 +49,25 @@ const mantencionEnriquecidaValidator = v.object({
   proximaFecha: v.optional(v.string()),
   fotoId: v.optional(v.id("_storage")),
   notas: v.optional(v.string()),
+  gastoId: v.optional(v.id("gastos")),
+  registradoPor: v.optional(v.string()),
   vehiculo: vehiculoDocValidator,
   dueno: duenoDocValidator,
   fotoUrl: v.union(v.string(), v.null()),
+  // Persona que pagó el trabajo (gasto ligado que se le debe); null = empresa/dueño
+  pagador: v.union(v.null(), v.object({ persona: v.string(), pagado: v.boolean() })),
 });
+
+/**
+ * Quién pagó el trabajo (solo con costo > 0): nombre de una persona ⇒ se crea un
+ * gasto ligado que se le debe; null o sin valor ⇒ la empresa/dueño (sin gasto).
+ */
+const pagadorArg = v.optional(v.union(v.string(), v.null()));
+
+/** Categoría del gasto ligado (igual que los trabajos de Taller que llegan por Telegram). */
+function categoriaGastoTaller(tipo: Doc<"mantenciones">["tipo"]): "cambio_aceite" | "mantencion" {
+  return tipo === "cambio_aceite" ? "cambio_aceite" : "mantencion";
+}
 
 function validarEnteroNoNegativo(valor: number, campo: string) {
   if (!Number.isInteger(valor) || valor < 0) {
@@ -96,17 +117,6 @@ async function assertFotoExiste(
   if (!meta) throw new Error("La foto no existe en storage");
 }
 
-async function borrarFotoSiExiste(ctx: MutationCtx, fotoId: Id<"_storage">) {
-  // Telegram guarda la misma boleta en Taller y en Gastos: no borrarla si el otro registro la usa.
-  const enUso = await ctx.db
-    .query("gastos")
-    .withIndex("by_fotoId", (q) => q.eq("fotoId", fotoId))
-    .first();
-  if (enUso) return;
-  const meta = await ctx.db.system.get("_storage", fotoId);
-  if (meta) await ctx.storage.delete(fotoId);
-}
-
 export const list = query({
   args: {
     pin: v.string(),
@@ -115,7 +125,7 @@ export const list = query({
   },
   returns: v.array(mantencionEnriquecidaValidator),
   handler: async (ctx, args) => {
-    requirePin(args.pin, "taller");
+    requirePin(args.pin);
 
     let rows: Doc<"mantenciones">[];
     if (args.vehiculoId !== undefined) {
@@ -152,7 +162,10 @@ export const list = query({
           throw new Error("Vehículo o dueño no encontrado para la mantención");
         }
         const fotoUrl = m.fotoId ? await ctx.storage.getUrl(m.fotoId) : null;
-        return { ...m, vehiculo, dueno, fotoUrl };
+        const gasto = m.gastoId ? await ctx.db.get("gastos", m.gastoId) : null;
+        const persona = gasto ? pagadorDe(gasto) : null;
+        const pagador = gasto && persona !== null ? { persona, pagado: gasto.pagado } : null;
+        return { ...m, vehiculo, dueno, fotoUrl, pagador };
       }),
     );
 
@@ -165,7 +178,7 @@ export const list = query({
 
 export const create = mutation({
   args: {
-    pin: v.string(),
+    ...pinArgs,
     vehiculoId: v.id("vehiculos"),
     fecha: v.string(),
     tipo: tipoMantencion,
@@ -177,10 +190,11 @@ export const create = mutation({
     proximaFecha: v.optional(v.string()),
     fotoId: v.optional(v.id("_storage")),
     notas: v.optional(v.string()),
+    pagador: pagadorArg,
   },
   returns: v.id("mantenciones"),
   handler: async (ctx, args) => {
-    requirePin(args.pin, "taller");
+    requirePin(args.pin);
     await getVehiculoOrThrow(ctx, args.vehiculoId);
     parseFechaUTC(args.fecha);
 
@@ -205,8 +219,27 @@ export const create = mutation({
     if (args.fotoId !== undefined) {
       await assertFotoExiste(ctx, args.fotoId);
     }
+    const pagador = args.pagador == null ? null : normalizarPagador(args.pagador);
+    const registradoPor = actorDe(args.actor);
 
-    return await ctx.db.insert("mantenciones", {
+    // Lo pagó una persona: queda como gasto que se le debe (misma boleta)
+    let gastoId: Id<"gastos"> | undefined;
+    if (pagador !== null && args.costo !== undefined && args.costo > 0) {
+      gastoId = await ctx.db.insert("gastos", {
+        vehiculoId: args.vehiculoId,
+        categoria: categoriaGastoTaller(args.tipo),
+        monto: args.costo,
+        fecha: args.fecha,
+        mes: mesDe(args.fecha),
+        descripcion,
+        fotoId: args.fotoId,
+        senderNombre: pagador,
+        pagado: false,
+        registradoPor,
+      });
+    }
+
+    const id = await ctx.db.insert("mantenciones", {
       vehiculoId: args.vehiculoId,
       fecha: args.fecha,
       tipo: args.tipo,
@@ -218,13 +251,19 @@ export const create = mutation({
       proximaFecha: args.proximaFecha,
       fotoId: args.fotoId,
       notas: args.notas?.trim() || undefined,
+      gastoId,
+      registradoPor,
     });
+    if (gastoId !== undefined && pagador !== null) {
+      await conciliarPersona(ctx, pagador, hoyChile());
+    }
+    return id;
   },
 });
 
 export const update = mutation({
   args: {
-    pin: v.string(),
+    ...pinArgs,
     id: v.id("mantenciones"),
     vehiculoId: v.optional(v.id("vehiculos")),
     fecha: v.optional(v.string()),
@@ -237,10 +276,11 @@ export const update = mutation({
     proximaFecha: v.optional(v.union(v.string(), v.null())),
     fotoId: v.optional(v.union(v.id("_storage"), v.null())),
     notas: v.optional(v.union(v.string(), v.null())),
+    pagador: pagadorArg,
   },
   returns: v.null(),
-  handler: async (ctx, { pin, id, ...campos }) => {
-    requirePin(pin, "taller");
+  handler: async (ctx, { pin, actor, id, pagador, ...campos }) => {
+    requirePin(pin);
     const mantencion = await ctx.db.get("mantenciones", id);
     if (!mantencion) throw new Error("Mantención no encontrada");
 
@@ -314,61 +354,139 @@ export const update = mutation({
       campos.proximoKm !== undefined ? patch.proximoKm : mantencion.proximoKm;
     validarKilometrajeMantencion(tipoFinal, kmFinal, proxKmFinal);
 
+    const fotosAntiguas: Id<"_storage">[] = [];
     if (campos.fotoId !== undefined) {
       const nuevaFoto = campos.fotoId ?? undefined;
       if (nuevaFoto !== undefined && nuevaFoto !== mantencion.fotoId) {
         await assertFotoExiste(ctx, nuevaFoto);
       }
       if (mantencion.fotoId && mantencion.fotoId !== nuevaFoto) {
-        await borrarFotoSiExiste(ctx, mantencion.fotoId);
+        fotosAntiguas.push(mantencion.fotoId);
       }
       patch.fotoId = nuevaFoto;
     }
 
+    // ---- Gasto ligado (lo pagó una persona): mantenerlo coherente mientras no esté pagado
+    // patch trae undefined explícito en lo que se quitó (costo, foto…)
+    const final = { ...mantencion, ...patch };
+    const conCosto = final.costo !== undefined && final.costo > 0;
+    const pedido = pagador === undefined ? undefined : normalizarPagador(pagador);
+    const gasto = mantencion.gastoId ? await ctx.db.get("gastos", mantencion.gastoId) : null;
+    const personas = new Set<string>();
+    let gastoId = gasto?._id;
+
+    if (gasto) {
+      const actual = pagadorDe(gasto);
+      const cambiaPagador = pedido !== undefined && pedido !== actual;
+      if (gasto.pagado) {
+        // Ya liquidado: no se toca (la edición de Taller sigue), salvo que se quiera cambiar quién pagó
+        if (cambiaPagador) {
+          throw new Error(
+            `El gasto de este trabajo ya se le pagó a ${actual ?? "la empresa"}: no se puede cambiar quién pagó. ` +
+              "Si hay que corregirlo, deshaz ese pago en Inicio → Historial de pagos",
+          );
+        }
+      } else if (pedido === null || !conCosto) {
+        // Ahora lo paga la empresa o ya no tiene costo: el gasto abierto sobra
+        await ctx.db.delete("gastos", gasto._id);
+        if (gasto.fotoId) fotosAntiguas.push(gasto.fotoId);
+        if (actual !== null) personas.add(actual);
+        gastoId = undefined;
+      } else {
+        const g: Partial<Omit<Doc<"gastos">, "_id" | "_creationTime">> = {};
+        if (cambiaPagador && pedido) {
+          g.senderNombre = pedido;
+          g.pagadoPorEmpresa = undefined;
+        }
+        // Solo lo que cambió en Taller (así no se pisa, p. ej., la descripción que vino de Telegram)
+        if (final.costo !== mantencion.costo) g.monto = final.costo;
+        if (final.vehiculoId !== mantencion.vehiculoId) {
+          g.vehiculoId = final.vehiculoId;
+          g.arriendoId = undefined;
+        }
+        if (final.fecha !== mantencion.fecha) {
+          g.fecha = final.fecha;
+          g.mes = mesDe(final.fecha);
+        }
+        if (final.descripcion !== mantencion.descripcion) g.descripcion = final.descripcion;
+        if (final.tipo !== mantencion.tipo) g.categoria = categoriaGastoTaller(final.tipo);
+        // La boleta compartida sigue a la de la mantención
+        if (final.fotoId !== mantencion.fotoId && gasto.fotoId === mantencion.fotoId) {
+          g.fotoId = final.fotoId;
+        }
+        await ctx.db.patch("gastos", gasto._id, g);
+        if (actual !== null) personas.add(actual);
+        if (pedido) personas.add(pedido);
+      }
+    } else if (pedido && conCosto) {
+      // Antes lo pagaba la empresa (o no tenía costo): ahora se le debe a la persona
+      gastoId = await ctx.db.insert("gastos", {
+        vehiculoId: final.vehiculoId,
+        categoria: categoriaGastoTaller(final.tipo),
+        monto: final.costo ?? 0,
+        fecha: final.fecha,
+        mes: mesDe(final.fecha),
+        descripcion: final.descripcion,
+        fotoId: final.fotoId,
+        senderNombre: pedido,
+        pagado: false,
+        registradoPor: actorDe(actor),
+      });
+      personas.add(pedido);
+    }
+    if (gastoId !== mantencion.gastoId) patch.gastoId = gastoId;
+
     await ctx.db.patch("mantenciones", id, patch);
+    for (const fotoId of new Set(fotosAntiguas)) await borrarFotoSiHuerfana(ctx, fotoId);
+    for (const persona of personas) await conciliarPersona(ctx, persona, hoyChile());
     return null;
   },
 });
 
 export const remove = mutation({
-  args: { pin: v.string(), id: v.id("mantenciones") },
+  args: { ...pinArgs, id: v.id("mantenciones") },
   returns: v.null(),
   handler: async (ctx, { pin, id }) => {
-    requirePin(pin, "taller");
+    requirePin(pin);
     const mantencion = await ctx.db.get("mantenciones", id);
     if (!mantencion) throw new Error("Mantención no encontrada");
-    if (mantencion.fotoId) {
-      await borrarFotoSiExiste(ctx, mantencion.fotoId);
-    }
     await ctx.db.delete("mantenciones", id);
+    const fotos = mantencion.fotoId ? [mantencion.fotoId] : [];
+    // El gasto ligado se borra solo si aún no se pagó; si ya se pagó queda en Gastos
+    const gasto = mantencion.gastoId ? await ctx.db.get("gastos", mantencion.gastoId) : null;
+    const persona = gasto && !gasto.pagado ? pagadorDe(gasto) : null;
+    if (gasto && !gasto.pagado) {
+      await ctx.db.delete("gastos", gasto._id);
+      if (gasto.fotoId) fotos.push(gasto.fotoId);
+    }
+    // Solo se borra la boleta si ya no la usa ningún gasto ni mantención
+    for (const fotoId of new Set(fotos)) await borrarFotoSiHuerfana(ctx, fotoId);
+    if (persona !== null) await conciliarPersona(ctx, persona, hoyChile());
     return null;
   },
 });
 
 export const generateUploadUrl = mutation({
-  args: { pin: v.string() },
+  args: { ...pinArgs },
   returns: v.string(),
   handler: async (ctx, args) => {
-    requirePin(args.pin, "taller");
+    requirePin(args.pin);
     return await ctx.storage.generateUploadUrl();
   },
 });
 
 /** Borra una foto subida que no llegó a asociarse a una mantención. */
 export const descartarFoto = mutation({
-  args: { pin: v.string(), fotoId: v.id("_storage") },
+  args: { ...pinArgs, fotoId: v.id("_storage") },
   returns: v.null(),
   handler: async (ctx, { pin, fotoId }) => {
-    requirePin(pin, "taller");
-    const recientes = await ctx.db
+    requirePin(pin);
+    const enUso = await ctx.db
       .query("mantenciones")
-      .withIndex("by_fecha")
-      .order("desc")
-      .take(500);
-    if (recientes.some((m) => m.fotoId === fotoId)) {
-      throw new Error("La foto está asociada a una mantención");
-    }
-    await borrarFotoSiExiste(ctx, fotoId);
+      .withIndex("by_fotoId", (q) => q.eq("fotoId", fotoId))
+      .first();
+    if (enUso) throw new Error("La foto está asociada a una mantención");
+    await borrarFotoSiHuerfana(ctx, fotoId);
     return null;
   },
 });

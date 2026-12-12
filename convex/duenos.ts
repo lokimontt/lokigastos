@@ -1,11 +1,11 @@
 import { mutation, query } from "./_generated/server";
 import { v } from "convex/values";
-import { getDuenoOrThrow, requirePin } from "./lib";
+import { getDuenoOrThrow, pinArgs, requirePin } from "./lib";
 
 export const list = query({
   args: { pin: v.string() },
   handler: async (ctx, args) => {
-    requirePin(args.pin, "gastos");
+    requirePin(args.pin);
     const duenos = await ctx.db
       .query("duenos")
       .withIndex("by_nombre")
@@ -20,14 +20,14 @@ export const list = query({
 
 export const create = mutation({
   args: {
-    pin: v.string(),
+    ...pinArgs,
     nombre: v.string(),
     telefono: v.optional(v.string()),
     notas: v.optional(v.string()),
   },
   returns: v.id("duenos"),
   handler: async (ctx, args) => {
-    requirePin(args.pin, "gastos");
+    requirePin(args.pin);
     const nombre = args.nombre.trim();
     if (!nombre) throw new Error("El nombre es obligatorio");
     return await ctx.db.insert("duenos", {
@@ -41,7 +41,7 @@ export const create = mutation({
 
 export const update = mutation({
   args: {
-    pin: v.string(),
+    ...pinArgs,
     id: v.id("duenos"),
     nombre: v.optional(v.string()),
     telefono: v.optional(v.string()),
@@ -50,7 +50,7 @@ export const update = mutation({
   },
   returns: v.null(),
   handler: async (ctx, { pin, id, ...campos }) => {
-    requirePin(pin, "gastos");
+    requirePin(pin);
     await getDuenoOrThrow(ctx, id);
     const patch: Partial<{
       nombre: string;
@@ -76,10 +76,10 @@ export const update = mutation({
 });
 
 export const remove = mutation({
-  args: { pin: v.string(), id: v.id("duenos") },
+  args: { ...pinArgs, id: v.id("duenos") },
   returns: v.null(),
   handler: async (ctx, { pin, id }) => {
-    requirePin(pin, "gastos");
+    requirePin(pin);
     await getDuenoOrThrow(ctx, id);
     const vehiculo = await ctx.db
       .query("vehiculos")

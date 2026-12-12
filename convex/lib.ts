@@ -110,71 +110,52 @@ export async function cargarVehiculosConDueno(ctx: QueryCtx | MutationCtx) {
   return { vehiculos, duenos, duenosById, vehiculosById };
 }
 
-export type Rol = "admin" | "gastos" | "taller";
-export type Usuario = { nombre: string; rol: Rol };
-
-export const rolValidator = v.union(
-  v.literal("admin"),
-  v.literal("gastos"),
-  v.literal("taller"),
-);
-
-const ROLES_USUARIO: readonly Rol[] = ["gastos", "taller"];
-
 /**
- * Lee los usuarios extra de APP_USERS (JSON: [{"nombre","rol","pin"}]).
- * Nunca lanza: JSON inválido ⇒ sin usuarios extra. Ignora entradas mal formadas,
- * con PIN vacío, con PIN igual a APP_PIN o repetido.
+ * Args comunes de las mutations: PIN compartido y `actor` = perfil elegido en el
+ * dispositivo ("¿Quién eres?"). `actor` solo sirve para registrar quién creó cada
+ * cosa (registradoPor); no da ni quita permisos.
  */
-export function usuariosExtra(): Array<Usuario & { pin: string }> {
-  const raw = process.env.APP_USERS;
-  if (!raw) return [];
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return [];
-  }
-  if (!Array.isArray(parsed)) return [];
-  const adminPin = process.env.APP_PIN;
-  const vistos = new Set<string>();
-  const out: Array<Usuario & { pin: string }> = [];
-  for (const entry of parsed as unknown[]) {
-    if (typeof entry !== "object" || entry === null) continue;
-    const { nombre, rol, pin } = entry as Record<string, unknown>;
-    if (typeof pin !== "string" || pin === "") continue;
-    if (typeof nombre !== "string" || nombre.trim() === "") continue;
-    if (typeof rol !== "string" || !(ROLES_USUARIO as readonly string[]).includes(rol)) continue;
-    if (pin === adminPin || vistos.has(pin)) continue;
-    vistos.add(pin);
-    out.push({ nombre: nombre.trim(), rol: rol as Rol, pin });
-  }
-  return out;
+export const pinArgs = {
+  pin: v.string(),
+  actor: v.optional(v.string()),
+};
+
+/** Nombre de quien registra (o undefined si no viene). */
+export function actorDe(actor: string | undefined): string | undefined {
+  return actor?.trim().slice(0, 60) || undefined;
+}
+
+/** true si el PIN es el PIN compartido (APP_PIN). No lanza. */
+export function pinValido(pin: string): boolean {
+  const appPin = process.env.APP_PIN;
+  return Boolean(pin) && Boolean(appPin) && pin === appPin;
 }
 
 /**
- * Usuario dueño del PIN, o null si no coincide con ninguno. No lanza.
- * Sin APP_PIN la app está cerrada para todos (también para APP_USERS).
+ * Verifica el PIN compartido (APP_PIN). Todos tienen acceso a todo: no hay roles.
+ * No usa ctx, sirve en queries y mutations.
  */
-export function usuarioDePin(pin: string): Usuario | null {
-  const adminPin = process.env.APP_PIN;
-  if (!pin || !adminPin) return null;
-  if (pin === adminPin) return { nombre: "Administrador", rol: "admin" };
-  const u = usuariosExtra().find((x) => x.pin === pin);
-  return u ? { nombre: u.nombre, rol: u.rol } : null;
-}
-
-/**
- * Verifica el PIN (APP_PIN = admin, APP_USERS = usuarios con rol).
- * El admin siempre pasa; otro usuario solo si su rol está en `roles`.
- * `requirePin(pin)` sin roles = solo admin. No usa ctx, sirve en queries y mutations.
- */
-export function requirePin(pin: string, ...roles: Rol[]): Usuario {
+export function requirePin(pin: string): void {
   if (!process.env.APP_PIN) throw new Error("APP_PIN no configurado");
-  const usuario = usuarioDePin(pin);
-  if (!usuario) throw new Error("PIN incorrecto");
-  if (usuario.rol !== "admin" && !roles.includes(usuario.rol)) {
-    throw new Error("Sin permiso para esta sección");
-  }
-  return usuario;
+  if (!pinValido(pin)) throw new Error("PIN incorrecto");
+}
+
+/**
+ * Borra una foto del storage si ningún gasto ni mantención la usa. Llamar
+ * después de borrar/cambiar el registro dueño (Taller y Gastos comparten boletas).
+ */
+export async function borrarFotoSiHuerfana(ctx: MutationCtx, fotoId: Id<"_storage">) {
+  const [gasto, mantencion] = await Promise.all([
+    ctx.db
+      .query("gastos")
+      .withIndex("by_fotoId", (q) => q.eq("fotoId", fotoId))
+      .first(),
+    ctx.db
+      .query("mantenciones")
+      .withIndex("by_fotoId", (q) => q.eq("fotoId", fotoId))
+      .first(),
+  ]);
+  if (gasto || mantencion) return;
+  const meta = await ctx.db.system.get("_storage", fotoId);
+  if (meta) await ctx.storage.delete(fotoId);
 }

@@ -135,7 +135,8 @@ export default defineSchema({
     comisionDias: v.number(), // dias * TARIFA_DIA
     lavado: v.number(), // TARIFA_LAVADO (10000) por entrega
     mes: v.string(), // YYYY-MM de `inicio`, para filtros
-    pagado: v.boolean(), // liquidado a Viviana
+    pagado: v.boolean(), // liquidado a la persona que hizo la entrega
+    registradoPor: v.optional(v.string()), // perfil que lo registró (web) o chofer de Telegram
   })
     .index("by_vehiculo", ["vehiculoId"])
     .index("by_mes", ["mes"])
@@ -158,6 +159,9 @@ export default defineSchema({
     // Crédito restante = monto − (aplicado ?? 0). Efectivo antiguo con pagado=true
     // y sin aplicado = descontado con el sistema anterior (cerrado).
     aplicado: v.optional(v.number()),
+    // Lo pagó la empresa/dueño (no una persona): nace pagado y no genera deuda.
+    pagadoPorEmpresa: v.optional(v.boolean()),
+    registradoPor: v.optional(v.string()),
   })
     .index("by_vehiculo", ["vehiculoId"])
     .index("by_arriendo", ["arriendoId"])
@@ -179,11 +183,15 @@ export default defineSchema({
     proximaFecha: v.optional(v.string()), // YYYY-MM-DD
     fotoId: v.optional(v.id("_storage")),
     notas: v.optional(v.string()),
+    // Si lo pagó una persona: gasto ligado que se le debe (categoría cambio_aceite/mantencion)
+    gastoId: v.optional(v.id("gastos")),
+    registradoPor: v.optional(v.string()),
   })
     .index("by_vehiculo", ["vehiculoId"])
     .index("by_fecha", ["fecha"])
     .index("by_vehiculo_and_fecha", ["vehiculoId", "fecha"])
-    .index("by_fotoId", ["fotoId"]),
+    .index("by_fotoId", ["fotoId"])
+    .index("by_gastoId", ["gastoId"]),
 
   // Alarmas y vencimientos por vehículo (permiso, revisión técnica, SOAP, seguro, etc.)
   vencimientos: defineTable({
@@ -194,6 +202,7 @@ export default defineSchema({
     avisarDiasAntes: v.number(), // días previos para activar alerta (ej: 30)
     completado: v.boolean(),
     notas: v.optional(v.string()),
+    registradoPor: v.optional(v.string()),
   })
     .index("by_vehiculo", ["vehiculoId"])
     .index("by_completado_and_fechaVencimiento", ["completado", "fechaVencimiento"])
@@ -213,6 +222,7 @@ export default defineSchema({
     neto: v.number(), // a transferir al dueño
     descripcion: v.optional(v.string()),
     transferido: v.boolean(),
+    registradoPor: v.optional(v.string()),
   })
     .index("by_vehiculo", ["vehiculoId"])
     .index("by_mes", ["mes"])
@@ -236,10 +246,19 @@ export default defineSchema({
     consumos: v.array(consumoPago),
     duenoId: v.optional(v.id("duenos")), // solo entrega
     nota: v.optional(v.string()),
+    registradoPor: v.optional(v.string()), // sin valor = automático (conciliación)
   })
     .index("by_mes", ["mes"])
     .index("by_persona", ["persona"])
     .index("by_tipo_and_persona", ["tipo", "persona"]),
+
+  // Personas del equipo: perfil "¿Quién eres?" y a quién se le debe lo que pagó.
+  // El nombre es la clave en los registros (senderNombre, registradoPor, pagos.persona):
+  // no se renombra, solo se desactiva.
+  personas: defineTable({
+    nombre: v.string(),
+    activo: v.boolean(),
+  }).index("by_nombre", ["nombre"]),
 
   // Tarifas configurables (una sola fila "default")
   config: defineTable({

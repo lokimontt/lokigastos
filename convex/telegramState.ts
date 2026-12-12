@@ -287,6 +287,7 @@ async function process(ctx: MutationCtx, args: Input, driver: Driver): Promise<R
         notas: current.notes || undefined,
         senderNombre: driver.name,
         telegramUser: driver.user,
+        registradoPor: driver.name,
       });
       if (current.photo) await ctx.storage.delete(current.photo);
       await ctx.db.delete("telegramDrafts", current._id);
@@ -306,16 +307,18 @@ async function process(ctx: MutationCtx, args: Input, driver: Driver): Promise<R
       }
       const label = tallerLabel(tipo);
       // La misma foto queda en ambos registros; al borrar uno se conserva si el otro la usa.
+      // El gasto queda ligado a la mantención (gastoId) para que Taller lo mantenga al día.
+      const gastoId = await ctx.db.insert("gastos", {
+        vehiculoId: vehicle._id, monto: current.amount, categoria: tallerCategoria(tipo as TallerTipo),
+        fecha: current.day, mes: current.day.slice(0, 7), fotoId: current.photo, pagado: false,
+        descripcion: [label + " (Taller)", current.notes].filter(Boolean).join("\n"),
+        senderNombre: driver.name, telegramUser: driver.user, registradoPor: driver.name,
+      });
       await ctx.db.insert("mantenciones", {
         vehiculoId: vehicle._id, fecha: current.day, tipo, descripcion: label,
         kilometraje: validKm(km) ? km : undefined, proximoKm: validKm(prox) ? prox : undefined,
         costo: current.amount, fotoId: current.photo, notas: current.notes || undefined,
-      });
-      await ctx.db.insert("gastos", {
-        vehiculoId: vehicle._id, monto: current.amount, categoria: tallerCategoria(tipo as TallerTipo),
-        fecha: current.day, mes: current.day.slice(0, 7), fotoId: current.photo, pagado: false,
-        descripcion: [label + " (Taller)", current.notes].filter(Boolean).join("\n"),
-        senderNombre: driver.name, telegramUser: driver.user,
+        gastoId, registradoPor: driver.name,
       });
       await ctx.db.delete("telegramDrafts", current._id);
       const conc = await conciliar(ctx, driver, args.day);
@@ -329,7 +332,8 @@ async function process(ctx: MutationCtx, args: Input, driver: Driver): Promise<R
     if (action === "s" && vehicle && current.amount !== undefined && current.category) {
       await ctx.db.insert("gastos", { vehiculoId: vehicle._id, monto: current.amount, categoria: current.category,
         fecha: current.day, mes: current.day.slice(0, 7), fotoId: current.photo, pagado: false,
-        descripcion: current.notes || undefined, senderNombre: driver.name, telegramUser: driver.user });
+        descripcion: current.notes || undefined, senderNombre: driver.name, telegramUser: driver.user,
+        registradoPor: driver.name });
       await ctx.db.delete("telegramDrafts", current._id);
       const conc = await conciliar(ctx, driver, args.day);
       if (current.category === "efectivo") {
