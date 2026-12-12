@@ -209,7 +209,7 @@ export function Duenos() {
                 <div className="dueno-nombre">{d.nombre}</div>
                 <div className="dueno-header-right">
                   <div className="dueno-saldo">{clp(d.total)}</div>
-                  {(d.total !== 0 || d.pendiente !== 0) && <SaldoBadge pendiente={d.pendiente} alDia="Pagado" />}
+                  {(d.total !== 0 || d.pendiente !== 0) && <SaldoBadge pendiente={d.pendiente} prefijo="Por pagar " alDia="Pagado" />}
                 </div>
               </div>
               <div className="dueno-detalle">
@@ -230,8 +230,8 @@ export function Duenos() {
                   <span>{clp(d.gastos)}</span>
                 </div>
                 {d.efectivo > 0 && (
-                  <div className="dueno-item">
-                    Efectivo
+                  <div className="dueno-item" title="Efectivo que la persona recibió de clientes por estos autos (resta del total)">
+                    Efectivo recibido
                     <span className="monto-efectivo">−{clp(d.efectivo)}</span>
                   </div>
                 )}
@@ -252,8 +252,8 @@ export function Duenos() {
                         <span className="green">Com. {clp(v.comisionDias)}</span>
                         <span className="green">Lav. {clp(v.lavado)}</span>
                         <span className="muted">Gastos {clp(v.gastos)}</span>
-                        {v.efectivo > 0 && <span className="monto-efectivo">Efectivo −{clp(v.efectivo)}</span>}
-                        <SaldoBadge pendiente={v.pendiente} prefijo="Pend. " />
+                        {v.efectivo > 0 && <span className="monto-efectivo">Efectivo recibido −{clp(v.efectivo)}</span>}
+                        <SaldoBadge pendiente={v.pendiente} prefijo="Por pagar " />
                       </div>
                     </div>
                   ))}

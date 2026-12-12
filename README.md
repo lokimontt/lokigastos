@@ -7,7 +7,12 @@ Control de gastos y comisiones de Viviana por cada vehículo de arriendo (cada v
 - **Gastos de entrega** (pasajes, estacionamiento, bencina, Uber, alimentación): ligados al arriendo y al vehículo, con foto de respaldo.
 - **Gastos del vehículo** (aceite, cambio de aceite, mantención, otros): ligados solo al vehículo.
 - **Total a pagar a Viviana** = comisiones + gastos del período.
-- **Liquidación por dueño**: cada dueño ve días, comisión y gastos de sus vehículos.
+- **Liquidación por dueño**: cada dueño ve días, comisión y gastos de sus vehículos (incluye lo ya pagado: es un reporte del período).
+- **Efectivo recibido** (categoría "Efectivo / abono" en Gastos o por Telegram): no es un gasto. Se usa automáticamente para pagar lo que se le debe a esa persona, cerrando sus registros pendientes más antiguos que alcance a cubrir (queda en el historial como "Pagado con efectivo"). Si ya no se le debe nada y sobra efectivo, lo sobrante es del **dueño del auto** de ese efectivo: Inicio muestra "Debe entregar $X a <dueño>" y el botón "Entregado".
+- **Abono**: pago parcial a una persona (Inicio → Por persona → Abonar). Funciona igual que el efectivo (se usa antes que él) y lo que no alcance a cubrir queda a favor para lo próximo.
+- **Pagar** (por vehículo o "Pagar todo"): cierra lo pendiente y transfiere lo que falta después de descontar el abono/efectivo a favor de la persona.
+- **Inicio** muestra solo lo pendiente. Todo pago queda en **Historial de pagos**, desde donde se puede deshacer. Un efectivo ya usado no se puede borrar ni rebajar: primero se deshace el pago que lo usó.
+- Tras desplegar estos cambios, correr una vez `npx convex run pagos:conciliarTodo --prod` para aplicar el efectivo pendiente que ya existía.
 
 Las tarifas se pueden cambiar en la tabla `config` de Convex.
 

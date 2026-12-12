@@ -2,6 +2,7 @@ import { v, type Infer } from "convex/values";
 import { internalMutation, internalQuery, type MutationCtx, type QueryCtx } from "./_generated/server";
 import type { Doc } from "./_generated/dataModel";
 import { getTarifas } from "./lib";
+import { conciliarPersona, personaDe, type ResultadoConciliacion } from "./pagos";
 import { telegramReply } from "./schema";
 import { parseExpense, tallerCategoria, tallerLabels, tallerTipos, type Categoria, type TallerTipo } from "./telegramParse";
 
@@ -63,6 +64,34 @@ const ayuda = [
   "Puedes mandar la foto de la boleta y leo el monto.",
 ].join("\n");
 const unauthorized = "Para registrar gastos necesitas el enlace de invitación de la empresa.";
+/** Concilia tras guardar y, si se usó efectivo/abono, agrega una línea al mensaje. */
+async function conciliar(ctx: MutationCtx, driver: Driver, day: string): Promise<ResultadoConciliacion> {
+  return conciliarPersona(ctx, personaDe({ senderNombre: driver.name }), day);
+}
+function notaConciliacion(r: ResultadoConciliacion): string {
+  return r.cubierto > 0 ? ` Quedó pagado con el efectivo o abono que tenías ($${fmt(r.cubierto)}).` : "";
+}
+async function mensajeEfectivo(ctx: MutationCtx, r: ResultadoConciliacion): Promise<string> {
+  const partes: string[] = [];
+  if (r.cubierto > 0) partes.push(`Se usaron $${fmt(r.cubierto)} para pagar lo que se te debía.`);
+  if (r.saldo > 0) {
+    partes.push(`Aún se te deben $${fmt(r.saldo)}.`);
+  } else if (r.porEntregar.length > 0) {
+    // Lo que sobra es del dueño de cada auto
+    const porDueno = new Map<string, number>();
+    for (const e of r.porEntregar) {
+      const veh = await ctx.db.get("vehiculos", e.vehiculoId);
+      const dueno = veh ? await ctx.db.get("duenos", veh.duenoId) : null;
+      const nombre = dueno?.nombre ?? "el dueño del auto";
+      porDueno.set(nombre, (porDueno.get(nombre) ?? 0) + e.monto);
+    }
+    const lista = [...porDueno.entries()].map(([nombre, monto]) => `$${fmt(monto)} a ${nombre}`);
+    partes.push(`No se te debe nada: debes entregar ${lista.join(" y ")}.`);
+  } else if (r.cubierto > 0) {
+    partes.push("Quedas al día.");
+  }
+  return partes.join(" ");
+}
 function validDay(day: string) {
   if (!/^\d{4}-\d\d-\d\d$/.test(day)) return false;
   const date = new Date(day + "T00:00:00Z");
@@ -261,9 +290,10 @@ async function process(ctx: MutationCtx, args: Input, driver: Driver): Promise<R
       });
       if (current.photo) await ctx.storage.delete(current.photo);
       await ctx.db.delete("telegramDrafts", current._id);
+      const conc = await conciliar(ctx, driver, args.day);
       const dayLabel = current.days === 1 ? "día" : "días";
       return {
-        text: `Arriendo guardado: ${vehicle.patente} · ${current.days} ${dayLabel} ($${comisionDias.toLocaleString("es-CL")}).`,
+        text: `Arriendo guardado: ${vehicle.patente} · ${current.days} ${dayLabel} ($${comisionDias.toLocaleString("es-CL")}).` + notaConciliacion(conc),
       };
     }
     if (action === "g" && vehicle && current.tallerTipo && current.amount !== undefined) {
@@ -288,8 +318,9 @@ async function process(ctx: MutationCtx, args: Input, driver: Driver): Promise<R
         senderNombre: driver.name, telegramUser: driver.user,
       });
       await ctx.db.delete("telegramDrafts", current._id);
+      const conc = await conciliar(ctx, driver, args.day);
       const kms = [validKm(km) ? `km ${fmt(km)}` : "", validKm(prox) ? `próximo ${fmt(prox)}` : ""].filter(Boolean).join(" → ");
-      return { text: `Guardado en Taller y Gastos: ${vehicle.patente} · ${label} · $${fmt(current.amount)}${kms ? " · " + kms : ""}.` };
+      return { text: `Guardado en Taller y Gastos: ${vehicle.patente} · ${label} · $${fmt(current.amount)}${kms ? " · " + kms : ""}.` + notaConciliacion(conc) };
     }
     if ((action === "s" || action === "g") && current.category && tallerCategories.has(current.category)) {
       const pending = review(current, vehicles, tarifas);
@@ -300,10 +331,12 @@ async function process(ctx: MutationCtx, args: Input, driver: Driver): Promise<R
         fecha: current.day, mes: current.day.slice(0, 7), fotoId: current.photo, pagado: false,
         descripcion: current.notes || undefined, senderNombre: driver.name, telegramUser: driver.user });
       await ctx.db.delete("telegramDrafts", current._id);
+      const conc = await conciliar(ctx, driver, args.day);
       if (current.category === "efectivo") {
-        return { text: `Efectivo registrado: ${vehicle.patente} · $${current.amount.toLocaleString("es-CL")}. Se descontará de tu saldo pendiente.` };
+        const detalle = await mensajeEfectivo(ctx, conc);
+        return { text: `Efectivo registrado: ${vehicle.patente} · $${current.amount.toLocaleString("es-CL")}.` + (detalle ? " " + detalle : "") };
       }
-      return { text: `Gasto guardado: ${vehicle.patente} · ${categoryLabels[current.category]} · $${current.amount.toLocaleString("es-CL")}.` };
+      return { text: `Gasto guardado: ${vehicle.patente} · ${categoryLabels[current.category]} · $${current.amount.toLocaleString("es-CL")}.` + notaConciliacion(conc) };
     }
     if (action === "f" && value && validDay(value)) {
       draft.day = value;

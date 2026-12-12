@@ -28,17 +28,31 @@ export function calcularCobro(monto: number, m: "tarjeta" | "factura") {
 }
 
 export const list = query({
-  args: { pin: v.string(), mes: v.optional(v.string()) },
+  args: {
+    pin: v.string(),
+    mes: v.optional(v.string()),
+    // false = solo pendientes (índice by_transferido); true = solo transferidos
+    transferido: v.optional(v.boolean()),
+  },
   handler: async (ctx, args) => {
     requirePin(args.pin);
-    const mes = args.mes;
-    const cobros: Doc<"cobros">[] =
-      mes !== undefined
-        ? await ctx.db
-            .query("cobros")
-            .withIndex("by_mes", (q) => q.eq("mes", mes))
-            .collect()
-        : await ctx.db.query("cobros").collect();
+    const { mes, transferido } = args;
+    let cobros: Doc<"cobros">[];
+    if (transferido === false) {
+      cobros = await ctx.db
+        .query("cobros")
+        .withIndex("by_transferido", (q) => q.eq("transferido", false))
+        .collect();
+      if (mes !== undefined) cobros = cobros.filter((c) => c.mes === mes);
+    } else if (mes !== undefined) {
+      cobros = await ctx.db
+        .query("cobros")
+        .withIndex("by_mes", (q) => q.eq("mes", mes))
+        .collect();
+    } else {
+      cobros = await ctx.db.query("cobros").collect();
+    }
+    if (transferido !== undefined) cobros = cobros.filter((c) => c.transferido === transferido);
     const { vehiculosById } = await cargarVehiculosConDueno(ctx);
     return cobros
       .map((c) => {

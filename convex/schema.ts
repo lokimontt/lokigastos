@@ -18,7 +18,8 @@ export const categoriaGasto = v.union(
   v.literal("mantencion"),
   v.literal("otros"),
   // Efectivo que la persona recibió (pago de cliente en efectivo o abono):
-  // no es un gasto, se DESCUENTA del saldo que se le debe. pagado = ya descontado.
+  // no es un gasto, es un crédito que paga lo que se le debe (ver `aplicado`);
+  // lo que sobra lo debe entregar al dueño del auto. pagado = ya usado por completo.
   v.literal("efectivo"),
 );
 
@@ -44,6 +45,20 @@ export const tipoVencimiento = v.union(
   v.literal("mantencion"),
   v.literal("otro"),
 );
+
+export const tipoPago = v.union(
+  v.literal("transferencia"),
+  v.literal("efectivo"),
+  v.literal("abono"),
+  v.literal("entrega"),
+);
+
+/** Crédito usado por un pago: un efectivo (gastos) o un abono (pagos). */
+export const consumoPago = v.object({
+  tipo: v.union(v.literal("gasto"), v.literal("pago")),
+  id: v.string(),
+  monto: v.number(),
+});
 
 export const telegramReply = v.object({
   text: v.string(),
@@ -124,7 +139,8 @@ export default defineSchema({
   })
     .index("by_vehiculo", ["vehiculoId"])
     .index("by_mes", ["mes"])
-    .index("by_inicio", ["inicio"]),
+    .index("by_inicio", ["inicio"])
+    .index("by_pagado", ["pagado"]),
 
   gastos: defineTable({
     telegramUser: v.optional(v.string()),
@@ -137,13 +153,18 @@ export default defineSchema({
     mes: v.string(), // YYYY-MM
     descripcion: v.optional(v.string()),
     fotoId: v.optional(v.id("_storage")), // comprobante/boleta
-    pagado: v.boolean(), // reembolsado a Viviana
+    pagado: v.boolean(), // reembolsado a Viviana (efectivo: ya usado por completo)
+    // Solo efectivo: parte ya usada para pagar cargos o entregada al dueño.
+    // Crédito restante = monto − (aplicado ?? 0). Efectivo antiguo con pagado=true
+    // y sin aplicado = descontado con el sistema anterior (cerrado).
+    aplicado: v.optional(v.number()),
   })
     .index("by_vehiculo", ["vehiculoId"])
     .index("by_arriendo", ["arriendoId"])
     .index("by_mes", ["mes"])
     .index("by_fecha", ["fecha"])
-    .index("by_fotoId", ["fotoId"]),
+    .index("by_fotoId", ["fotoId"])
+    .index("by_pagado", ["pagado"]),
 
   // Historial mecánico y trabajos realizados por vehículo
   mantenciones: defineTable({
@@ -194,7 +215,31 @@ export default defineSchema({
     transferido: v.boolean(),
   })
     .index("by_vehiculo", ["vehiculoId"])
-    .index("by_mes", ["mes"]),
+    .index("by_mes", ["mes"])
+    .index("by_transferido", ["transferido"]),
+
+  // Historial de pagos a las personas (una fila por persona y evento):
+  // - transferencia: la empresa le pagó (monto = lo transferido, ya descontado el crédito usado)
+  // - efectivo: automático, el efectivo/abono que tenía pagó cargos (monto = lo cubierto)
+  // - abono: adelanto parcial que se le pagó; queda como crédito (aplicado = parte usada)
+  // - entrega: entregó al dueño el efectivo que le sobraba (monto = lo entregado)
+  // arriendoIds/gastoIds = cargos que cerró; consumos = créditos que usó. Deshacer revierte ambos.
+  pagos: defineTable({
+    fecha: v.string(), // YYYY-MM-DD
+    mes: v.string(), // YYYY-MM
+    persona: v.string(),
+    tipo: tipoPago,
+    monto: v.number(),
+    aplicado: v.optional(v.number()), // solo abono
+    arriendoIds: v.array(v.id("arriendos")),
+    gastoIds: v.array(v.id("gastos")),
+    consumos: v.array(consumoPago),
+    duenoId: v.optional(v.id("duenos")), // solo entrega
+    nota: v.optional(v.string()),
+  })
+    .index("by_mes", ["mes"])
+    .index("by_persona", ["persona"])
+    .index("by_tipo_and_persona", ["tipo", "persona"]),
 
   // Tarifas configurables (una sola fila "default")
   config: defineTable({

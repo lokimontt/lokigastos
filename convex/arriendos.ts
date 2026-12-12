@@ -6,9 +6,11 @@ import {
   cargarVehiculosConDueno,
   getTarifas,
   getVehiculoOrThrow,
+  hoyChile,
   mesDe,
   requirePin,
 } from "./lib";
+import { conciliarPersona, MSG_DESHACER_PRIMERO, pagoQueCerro, personaDe } from "./pagos";
 
 export const list = query({
   args: {
@@ -93,7 +95,7 @@ export const create = mutation({
     await getVehiculoOrThrow(ctx, args.vehiculoId);
     const { tarifaDia } = await getTarifas(ctx);
     const dias = calcularDias(args.inicio, args.termino);
-    return await ctx.db.insert("arriendos", {
+    const id = await ctx.db.insert("arriendos", {
       vehiculoId: args.vehiculoId,
       inicio: args.inicio,
       termino: args.termino,
@@ -106,6 +108,9 @@ export const create = mutation({
       mes: mesDe(args.inicio),
       pagado: false,
     });
+    // Si la persona tiene efectivo/abono a favor, puede quedar pagado al tiro
+    await conciliarPersona(ctx, personaDe({}), hoyChile());
+    return id;
   },
 });
 
@@ -137,6 +142,13 @@ export const update = mutation({
       throw new Error(
         "El arriendo ya está pagado: no se puede cambiar vehículo ni fechas",
       );
+    }
+    if (
+      arriendo.pagado &&
+      campos.pagado === false &&
+      (await pagoQueCerro(ctx, { tabla: "arriendos", doc: arriendo }))
+    ) {
+      throw new Error(MSG_DESHACER_PRIMERO);
     }
 
     if (cambiaVehiculo && campos.vehiculoId !== undefined) {
@@ -174,6 +186,7 @@ export const update = mutation({
     if (campos.pagado !== undefined) patch.pagado = campos.pagado;
 
     await ctx.db.patch("arriendos", id, patch);
+    await conciliarPersona(ctx, personaDe(arriendo), hoyChile());
     return null;
   },
 });
@@ -194,6 +207,7 @@ export const remove = mutation({
       await ctx.db.patch("gastos", g._id, { arriendoId: undefined });
     }
     await ctx.db.delete("arriendos", id);
+    await conciliarPersona(ctx, personaDe(arriendo), hoyChile());
     return null;
   },
 });

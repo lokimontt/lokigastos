@@ -32,7 +32,10 @@ const MEDIO_LABEL: Record<Medio, string> = { tarjeta: 'Tarjeta', factura: 'Factu
 export function Transferencias({ mes, periodo }: { mes: string; periodo: string }) {
   const toast = useToast()
   const confirm = useConfirm()
-  const cobros = usePinQuery(api.cobros.list, { mes: mes || undefined })
+  const [verTransferidos, setVerTransferidos] = useState(false)
+  // Por defecto solo lo que falta transferir (índice by_transferido)
+  const cobros = usePinQuery(api.cobros.list, { mes: mes || undefined, transferido: false })
+  const transferidos = usePinQuery(api.cobros.list, verTransferidos ? { mes: mes || undefined, transferido: true } : 'skip')
   const vehiculos = usePinQuery(api.vehiculos.list)
   const crear = usePinMutation(api.cobros.create)
   const setTransferido = usePinMutation(api.cobros.setTransferido)
@@ -86,18 +89,18 @@ export function Transferencias({ mes, periodo }: { mes: string; periodo: string 
     }
   }
 
-  // Agrupar por dueño
-  type Grupo = { duenoId: string; dueno: string; pendiente: number; neto: number; bruto: number }
+  // Agrupar lo pendiente por dueño
+  type Grupo = { duenoId: string; dueno: string; pendiente: number; bruto: number; cobros: number }
   const grupos = new Map<string, Grupo>()
   for (const c of cobros ?? []) {
     let g = grupos.get(c.duenoId)
     if (!g) {
-      g = { duenoId: c.duenoId, dueno: c.dueno, pendiente: 0, neto: 0, bruto: 0 }
+      g = { duenoId: c.duenoId, dueno: c.dueno, pendiente: 0, bruto: 0, cobros: 0 }
       grupos.set(c.duenoId, g)
     }
     g.bruto += c.monto
-    g.neto += c.neto
-    if (!c.transferido) g.pendiente += c.neto
+    g.pendiente += c.neto
+    g.cobros++
   }
   const porDueno = [...grupos.values()].sort((a, b) => b.pendiente - a.pendiente || a.dueno.localeCompare(b.dueno, 'es'))
   const totalPendiente = porDueno.reduce((s, g) => s + g.pendiente, 0)
@@ -161,31 +164,28 @@ export function Transferencias({ mes, periodo }: { mes: string; periodo: string 
         <p className="hint" style={{ marginTop: 0 }}>
           Pagos con tarjeta o con factura que entraron a ti. Se le transfiere al dueño el monto menos IVA (19%) y, si fue con tarjeta,
           menos Transbank ({(TASA_TRANSBANK * 100).toLocaleString('es-CL')}%). El efectivo que recibe la Vivi se registra en Gastos
-          como "Efectivo" y se descuenta de lo que se le debe.
+          como "Efectivo": paga lo que se le debe y, si sobra, ella se lo entrega al dueño del auto (ver "Por persona").
         </p>
         {cobros === undefined ? (
           <Loading />
-        ) : cobros.length === 0 ? (
-          <Empty icon="💳" hint="Toca “+ Cobro tarjeta / factura” cuando un cliente pague así un auto de otro dueño.">
-            Sin cobros en el período
-          </Empty>
         ) : (
           <div className="item-list">
+            {cobros.length === 0 && (
+              <Empty icon="💳" hint="Toca “+ Cobro tarjeta / factura” cuando un cliente pague así un auto de otro dueño.">
+                Nada por transferir
+              </Empty>
+            )}
             {porDueno.map((g) => (
               <div key={g.duenoId} className="item item-total">
                 <div className="item-title-stack">
                   <span className="item-name">{g.dueno}</span>
                   <span className="item-subtitle">
-                    Cobrado {clp(g.bruto)} · neto {clp(g.neto)}
+                    {g.cobros} cobro{g.cobros === 1 ? '' : 's'} · cobrado {clp(g.bruto)}
                   </span>
                 </div>
                 <div className="item-right-stack">
-                  {g.pendiente > 0 ? (
-                    <span className="badge badge-amber">Transferir {clp(g.pendiente)}</span>
-                  ) : (
-                    <span className="badge badge-green">Al día ✓</span>
-                  )}
-                  {g.pendiente > 0 && g.duenoId && (
+                  <span className="badge badge-amber">Transferir {clp(g.pendiente)}</span>
+                  {g.duenoId && (
                     <button
                       type="button"
                       className="btn btn-sm btn-green"
@@ -207,9 +207,10 @@ export function Transferencias({ mes, periodo }: { mes: string; periodo: string 
               </div>
             )}
 
-            {cobros.map((c) => (
+            {[...cobros, ...(verTransferidos ? (transferidos ?? []) : [])].map((c) => (
               <ItemCard
                 key={c._id}
+                muted={c.transferido}
                 title={
                   <div className="item-title-stack">
                     <Patente p={c.patente} />
@@ -246,6 +247,12 @@ export function Transferencias({ mes, periodo }: { mes: string; periodo: string 
                 />
               </ItemCard>
             ))}
+            {verTransferidos && transferidos === undefined && <Loading rows={1} />}
+            <button type="button" className="btn btn-sm" onClick={() => setVerTransferidos((v) => !v)}>
+              {verTransferidos
+                ? `Ocultar transferidos${transferidos ? ` (${transferidos.length})` : ''}`
+                : 'Ver transferidos'}
+            </button>
           </div>
         )}
       </Card>

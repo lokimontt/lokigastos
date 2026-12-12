@@ -1,5 +1,5 @@
 import { useCallback } from 'react'
-import { useMutation, useQuery } from 'convex/react'
+import { useConvex, useMutation, useQuery } from 'convex/react'
 import type { FunctionArgs, FunctionReference, FunctionReturnType } from 'convex/server'
 import { usePin } from './pin'
 
@@ -28,5 +28,17 @@ export function usePinMutation<M extends FunctionReference<'mutation'>>(
   return useCallback(
     (args?: SinPin<FunctionArgs<M>>) => mutate({ ...(args ?? {}), pin: pin ?? '' } as FunctionArgs<M>),
     [mutate, pin],
+  )
+}
+
+/** Consulta puntual (no reactiva) con `pin`, p. ej. para armar un diálogo de confirmación. */
+export function usePinQueryFn<Q extends FunctionReference<'query'>>(
+  ref: Q,
+): (args?: SinPin<FunctionArgs<Q>>) => Promise<FunctionReturnType<Q>> {
+  const { pin } = usePin()
+  const convex = useConvex()
+  return useCallback(
+    (args?: SinPin<FunctionArgs<Q>>) => convex.query(ref, { ...(args ?? {}), pin: pin ?? '' } as FunctionArgs<Q>),
+    [convex, ref, pin],
   )
 }
