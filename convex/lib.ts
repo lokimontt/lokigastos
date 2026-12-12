@@ -80,6 +80,20 @@ export async function getVehiculoOrThrow(
   return vehiculo;
 }
 
+/** Verifica que el arriendo exista y sea del vehículo indicado. */
+export async function validarArriendo(
+  ctx: QueryCtx | MutationCtx,
+  arriendoId: Id<"arriendos">,
+  vehiculoId: Id<"vehiculos">,
+): Promise<Doc<"arriendos">> {
+  const arriendo = await ctx.db.get("arriendos", arriendoId);
+  if (!arriendo) throw new Error("Arriendo no encontrado");
+  if (arriendo.vehiculoId !== vehiculoId) {
+    throw new Error("El arriendo no corresponde al vehículo indicado");
+  }
+  return arriendo;
+}
+
 export async function getDuenoOrThrow(
   ctx: QueryCtx | MutationCtx,
   id: Id<"duenos">,

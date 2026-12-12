@@ -12,6 +12,7 @@ import {
   mesDe,
   pinArgs,
   requirePin,
+  validarArriendo,
 } from "./lib";
 import {
   conciliarPersona,
@@ -87,18 +88,6 @@ export const list = query({
   },
 });
 
-async function validarArriendo(
-  ctx: Parameters<typeof getVehiculoOrThrow>[0],
-  arriendoId: Id<"arriendos">,
-  vehiculoId: Id<"vehiculos">,
-) {
-  const arriendo = await ctx.db.get("arriendos", arriendoId);
-  if (!arriendo) throw new Error("Arriendo no encontrado");
-  if (arriendo.vehiculoId !== vehiculoId) {
-    throw new Error("El arriendo no corresponde al vehículo indicado");
-  }
-}
-
 async function assertFotoExiste(
   ctx: Parameters<typeof getVehiculoOrThrow>[0],
   fotoId: Id<"_storage">,
@@ -151,6 +140,54 @@ async function validarCambioPagador(ctx: MutationCtx, gasto: Doc<"gastos">) {
   throw new Error("Este gasto está marcado como pagado: desmárcalo antes de cambiar quién lo pagó");
 }
 
+export type NuevoGasto = {
+  vehiculoId: Id<"vehiculos">;
+  arriendoId?: Id<"arriendos">;
+  categoria: Doc<"gastos">["categoria"];
+  monto: number;
+  fecha: string;
+  descripcion?: string;
+  fotoId?: Id<"_storage">;
+  /** Sin valor = se le debe a Viviana; null = la empresa/dueño. */
+  pagador?: string | null;
+  actor?: string;
+};
+
+/**
+ * Valida e inserta un gasto (lo usan gastos.create y arriendos.create para el
+ * efectivo del cliente). No concilia: devuelve la persona a conciliar
+ * (null = lo pagó la empresa, no se le debe a nadie).
+ */
+export async function insertarGasto(
+  ctx: MutationCtx,
+  g: NuevoGasto,
+): Promise<{ id: Id<"gastos">; persona: string | null }> {
+  await getVehiculoOrThrow(ctx, g.vehiculoId);
+  if (g.arriendoId !== undefined) {
+    await validarArriendo(ctx, g.arriendoId, g.vehiculoId);
+  }
+  rechazarCategoriaTaller(g.categoria);
+  validarMonto(g.monto);
+  const pagador = g.pagador === undefined ? undefined : normalizarPagador(g.pagador);
+  if (pagador === null && g.categoria === "efectivo") throw new Error(MSG_EFECTIVO_EMPRESA);
+  if (g.fotoId !== undefined) await assertFotoExiste(ctx, g.fotoId);
+  const id = await ctx.db.insert("gastos", {
+    vehiculoId: g.vehiculoId,
+    arriendoId: g.arriendoId,
+    categoria: g.categoria,
+    monto: g.monto,
+    fecha: g.fecha,
+    mes: mesDe(g.fecha),
+    descripcion: g.descripcion?.trim() || undefined,
+    fotoId: g.fotoId,
+    senderNombre: pagador ?? undefined,
+    pagadoPorEmpresa: pagador === null ? true : undefined,
+    pagado: pagador === null,
+    registradoPor: actorDe(g.actor),
+  });
+  return { id, persona: pagador === null ? null : personaDe({ senderNombre: pagador }) };
+}
+
 export const create = mutation({
   args: {
     ...pinArgs,
@@ -165,35 +202,11 @@ export const create = mutation({
     pagador: pagadorArg,
   },
   returns: v.id("gastos"),
-  handler: async (ctx, args) => {
-    requirePin(args.pin);
-    await getVehiculoOrThrow(ctx, args.vehiculoId);
-    if (args.arriendoId !== undefined) {
-      await validarArriendo(ctx, args.arriendoId, args.vehiculoId);
-    }
-    rechazarCategoriaTaller(args.categoria);
-    validarMonto(args.monto);
-    const pagador = args.pagador === undefined ? undefined : normalizarPagador(args.pagador);
-    if (pagador === null && args.categoria === "efectivo") throw new Error(MSG_EFECTIVO_EMPRESA);
-    if (args.fotoId !== undefined) await assertFotoExiste(ctx, args.fotoId);
-    const id = await ctx.db.insert("gastos", {
-      vehiculoId: args.vehiculoId,
-      arriendoId: args.arriendoId,
-      categoria: args.categoria,
-      monto: args.monto,
-      fecha: args.fecha,
-      mes: mesDe(args.fecha),
-      descripcion: args.descripcion?.trim() || undefined,
-      fotoId: args.fotoId,
-      senderNombre: pagador ?? undefined,
-      pagadoPorEmpresa: pagador === null ? true : undefined,
-      pagado: pagador === null,
-      registradoPor: actorDe(args.actor),
-    });
+  handler: async (ctx, { pin, ...gasto }) => {
+    requirePin(pin);
+    const { id, persona } = await insertarGasto(ctx, gasto);
     // Lo pagado por la empresa no se le debe a nadie
-    if (pagador !== null) {
-      await conciliarPersona(ctx, personaDe({ senderNombre: pagador }), hoyChile());
-    }
+    if (persona !== null) await conciliarPersona(ctx, persona, hoyChile());
     return id;
   },
 });

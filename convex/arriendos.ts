@@ -13,6 +13,8 @@ import {
   requirePin,
 } from "./lib";
 import { conciliarPersona, MSG_DESHACER_PRIMERO, pagoQueCerro, personaDe } from "./pagos";
+import { insertarCobro, validarMontoCobro } from "./cobros";
+import { insertarGasto } from "./gastos";
 
 export const list = query({
   args: {
@@ -42,18 +44,31 @@ export const list = query({
       arriendos = await ctx.db.query("arriendos").withIndex("by_inicio").collect();
     }
 
-    // Gastos de entrega ligados a cada arriendo
-    const gastosPorArriendo = new Map<Id<"arriendos">, number>();
+    // Gastos de entrega y pagos del cliente (cobros y efectivo) ligados a cada arriendo.
+    // El efectivo que recibió la persona no es un gasto: va aparte en efectivoCliente.
+    const ligados = new Map<
+      Id<"arriendos">,
+      { gastosEntrega: number; efectivoCliente: number; cobros: Doc<"cobros">[] }
+    >();
     await Promise.all(
       arriendos.map(async (a) => {
-        const gastos = await ctx.db
-          .query("gastos")
-          .withIndex("by_arriendo", (q) => q.eq("arriendoId", a._id))
-          .collect();
-        gastosPorArriendo.set(
-          a._id,
-          gastos.reduce((sum, g) => sum + g.monto, 0),
-        );
+        const [gastos, cobros] = await Promise.all([
+          ctx.db
+            .query("gastos")
+            .withIndex("by_arriendo", (q) => q.eq("arriendoId", a._id))
+            .collect(),
+          ctx.db
+            .query("cobros")
+            .withIndex("by_arriendo", (q) => q.eq("arriendoId", a._id))
+            .collect(),
+        ]);
+        let gastosEntrega = 0;
+        let efectivoCliente = 0;
+        for (const g of gastos) {
+          if (g.categoria === "efectivo") efectivoCliente += g.monto;
+          else gastosEntrega += g.monto;
+        }
+        ligados.set(a._id, { gastosEntrega, efectivoCliente, cobros });
       }),
     );
 
@@ -66,13 +81,24 @@ export const list = query({
           throw new Error("Vehículo o dueño no encontrado para el arriendo");
         }
         const { dueno, ...vehiculo } = veh;
-        const gastosEntrega = gastosPorArriendo.get(a._id) ?? 0;
+        const l = ligados.get(a._id);
+        const gastosEntrega = l?.gastosEntrega ?? 0;
         return {
           ...a,
           vehiculo,
           dueno,
           gastosEntrega,
           totalEntrega: a.comisionDias + a.lavado + gastosEntrega,
+          cobros: (l?.cobros ?? []).map((c) => ({
+            _id: c._id,
+            medio: c.medio,
+            monto: c.monto,
+            iva: c.iva,
+            transbank: c.transbank,
+            neto: c.neto,
+            transferido: c.transferido,
+          })),
+          efectivoCliente: l?.efectivoCliente ?? 0,
         };
       })
       .sort((a, b) => {
@@ -88,6 +114,19 @@ function normalizarPersona(persona: string): string {
   return nombre;
 }
 
+/** Cómo pagó el cliente (opcional al registrar el arriendo). */
+const cobroCliente = v.object({
+  medio: v.union(v.literal("tarjeta"), v.literal("factura"), v.literal("efectivo")),
+  monto: v.number(),
+  // Solo efectivo: quién lo recibió. Sin valor = quien hizo la entrega.
+  recibio: v.optional(v.string()),
+});
+
+/** Descripción del efectivo que pagó el cliente de un arriendo. */
+export function descripcionEfectivoCliente(cliente: string | undefined): string {
+  return cliente ? `Pago del cliente ${cliente}` : "Pago del cliente";
+}
+
 export const create = mutation({
   args: {
     ...pinArgs,
@@ -98,6 +137,9 @@ export const create = mutation({
     notas: v.optional(v.string()),
     // Quién hizo la entrega (se le debe la comisión). Sin valor = Viviana.
     persona: v.optional(v.string()),
+    // Tarjeta/factura ⇒ cobro a transferir al dueño; efectivo ⇒ gasto "efectivo"
+    // de quien lo recibió (paga lo que se le debe; lo que sobra es del dueño).
+    cobro: v.optional(cobroCliente),
   },
   returns: v.id("arriendos"),
   handler: async (ctx, args) => {
@@ -106,12 +148,23 @@ export const create = mutation({
     const { tarifaDia } = await getTarifas(ctx);
     const dias = calcularDias(args.inicio, args.termino);
     const persona = args.persona === undefined ? undefined : normalizarPersona(args.persona);
+    const cliente = args.cliente?.trim() || undefined;
+    // Validar el cobro antes de insertar nada
+    const cobro = args.cobro;
+    let recibio: string | undefined;
+    if (cobro !== undefined) {
+      validarMontoCobro(cobro.monto);
+      if (cobro.medio === "efectivo") {
+        recibio = cobro.recibio === undefined ? personaDe({ senderNombre: persona }) : cobro.recibio.trim();
+        if (!recibio) throw new Error("Elige quién recibió el efectivo");
+      }
+    }
     const id = await ctx.db.insert("arriendos", {
       vehiculoId: args.vehiculoId,
       inicio: args.inicio,
       termino: args.termino,
       dias,
-      cliente: args.cliente?.trim() || undefined,
+      cliente,
       notas: args.notas?.trim() || undefined,
       comisionDias: dias * tarifaDia,
       // El lavado se registra aparte como gasto de categoría "lavado"
@@ -121,8 +174,32 @@ export const create = mutation({
       senderNombre: persona,
       registradoPor: actorDe(args.actor),
     });
+    const conciliar = new Set([personaDe({ senderNombre: persona })]);
+    if (cobro !== undefined && cobro.medio !== "efectivo") {
+      await insertarCobro(ctx, {
+        vehiculoId: args.vehiculoId,
+        arriendoId: id,
+        fecha: args.inicio,
+        medio: cobro.medio,
+        monto: cobro.monto,
+        descripcion: cliente,
+        actor: args.actor,
+      });
+    } else if (cobro !== undefined && recibio !== undefined) {
+      const efectivo = await insertarGasto(ctx, {
+        vehiculoId: args.vehiculoId,
+        arriendoId: id,
+        categoria: "efectivo",
+        monto: cobro.monto,
+        fecha: args.inicio,
+        descripcion: descripcionEfectivoCliente(cliente),
+        pagador: recibio,
+        actor: args.actor,
+      });
+      if (efectivo.persona !== null) conciliar.add(efectivo.persona);
+    }
     // Si la persona tiene efectivo/abono a favor, puede quedar pagado al tiro
-    await conciliarPersona(ctx, personaDe({ senderNombre: persona }), hoyChile());
+    for (const p of conciliar) await conciliarPersona(ctx, p, hoyChile());
     return id;
   },
 });
@@ -179,14 +256,27 @@ export const update = mutation({
 
     if (cambiaVehiculo && campos.vehiculoId !== undefined) {
       await getVehiculoOrThrow(ctx, campos.vehiculoId);
+      // Los cobros ligados son del dueño del auto: si ya se transfirieron, no se mueven
+      const cobros = await ctx.db
+        .query("cobros")
+        .withIndex("by_arriendo", (q) => q.eq("arriendoId", id))
+        .collect();
+      if (cobros.some((c) => c.transferido)) {
+        throw new Error(
+          "El cobro de este arriendo ya se transfirió al dueño: no se puede cambiar el vehículo",
+        );
+      }
       patch.vehiculoId = campos.vehiculoId;
-      // Mantener coherentes los gastos ligados a este arriendo
+      // Mantener coherentes los gastos y cobros ligados a este arriendo
       const gastos = await ctx.db
         .query("gastos")
         .withIndex("by_arriendo", (q) => q.eq("arriendoId", id))
         .collect();
       for (const g of gastos) {
         await ctx.db.patch("gastos", g._id, { vehiculoId: campos.vehiculoId });
+      }
+      for (const c of cobros) {
+        await ctx.db.patch("cobros", c._id, { vehiculoId: campos.vehiculoId });
       }
     }
 
@@ -234,6 +324,15 @@ export const remove = mutation({
       .collect();
     for (const g of gastos) {
       await ctx.db.patch("gastos", g._id, { arriendoId: undefined });
+    }
+    // Cobros ligados: los pendientes se borran; los ya transferidos quedan sin arriendo
+    const cobros = await ctx.db
+      .query("cobros")
+      .withIndex("by_arriendo", (q) => q.eq("arriendoId", id))
+      .collect();
+    for (const c of cobros) {
+      if (c.transferido) await ctx.db.patch("cobros", c._id, { arriendoId: undefined });
+      else await ctx.db.delete("cobros", c._id);
     }
     await ctx.db.delete("arriendos", id);
     await conciliarPersona(ctx, personaDe(arriendo), hoyChile());

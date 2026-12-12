@@ -1,6 +1,7 @@
 import { mutation, query } from "./_generated/server";
+import type { MutationCtx } from "./_generated/server";
 import { v } from "convex/values";
-import type { Doc } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import {
   actorDe,
   cargarVehiculosConDueno,
@@ -8,6 +9,7 @@ import {
   mesDe,
   pinArgs,
   requirePin,
+  validarArriendo,
 } from "./lib";
 
 /** IVA Chile. */
@@ -15,7 +17,8 @@ export const TASA_IVA = 0.19;
 /** Comisión Transbank fija (la más alta: tarjeta de crédito). */
 export const TASA_TRANSBANK = 0.028;
 
-const medio = v.union(v.literal("tarjeta"), v.literal("factura"));
+export const medioCobro = v.union(v.literal("tarjeta"), v.literal("factura"));
+export type MedioCobro = "tarjeta" | "factura";
 
 /**
  * Desglose de un cobro:
@@ -23,7 +26,7 @@ const medio = v.union(v.literal("tarjeta"), v.literal("factura"));
  * - Transbank = bruto × 2,8% (solo con tarjeta)
  * - Neto al dueño = bruto − IVA − Transbank
  */
-export function calcularCobro(monto: number, m: "tarjeta" | "factura") {
+export function calcularCobro(monto: number, m: MedioCobro) {
   const iva = Math.round(monto - monto / (1 + TASA_IVA));
   const transbank = m === "tarjeta" ? Math.round(monto * TASA_TRANSBANK) : 0;
   return { iva, transbank, neto: monto - iva - transbank };
@@ -72,33 +75,62 @@ export const list = query({
   },
 });
 
+/** Monto de un cobro: entero en CLP mayor a 0. */
+export function validarMontoCobro(monto: number) {
+  if (!Number.isInteger(monto) || monto <= 0) {
+    throw new Error("El monto debe ser un entero en CLP mayor a 0");
+  }
+}
+
+export type NuevoCobro = {
+  vehiculoId: Id<"vehiculos">;
+  arriendoId?: Id<"arriendos">;
+  fecha: string;
+  medio: MedioCobro;
+  monto: number;
+  descripcion?: string;
+  actor?: string;
+};
+
+/**
+ * Inserta un cobro con su desglose (lo usan cobros.create y arriendos.create).
+ * El vehículo y el arriendo los valida quien llama.
+ */
+export async function insertarCobro(ctx: MutationCtx, c: NuevoCobro): Promise<Id<"cobros">> {
+  validarMontoCobro(c.monto);
+  return await ctx.db.insert("cobros", {
+    vehiculoId: c.vehiculoId,
+    arriendoId: c.arriendoId,
+    fecha: c.fecha,
+    mes: mesDe(c.fecha),
+    medio: c.medio,
+    monto: c.monto,
+    ...calcularCobro(c.monto, c.medio),
+    descripcion: c.descripcion?.trim() || undefined,
+    transferido: false,
+    registradoPor: actorDe(c.actor),
+  });
+}
+
 export const create = mutation({
   args: {
     ...pinArgs,
     vehiculoId: v.id("vehiculos"),
+    // Cobro de un arriendo ya registrado (debe ser del mismo vehículo)
+    arriendoId: v.optional(v.id("arriendos")),
     fecha: v.string(),
-    medio,
+    medio: medioCobro,
     monto: v.number(),
     descripcion: v.optional(v.string()),
   },
   returns: v.id("cobros"),
-  handler: async (ctx, args) => {
-    requirePin(args.pin);
-    await getVehiculoOrThrow(ctx, args.vehiculoId);
-    if (!Number.isInteger(args.monto) || args.monto <= 0) {
-      throw new Error("El monto debe ser un entero en CLP mayor a 0");
+  handler: async (ctx, { pin, ...cobro }) => {
+    requirePin(pin);
+    await getVehiculoOrThrow(ctx, cobro.vehiculoId);
+    if (cobro.arriendoId !== undefined) {
+      await validarArriendo(ctx, cobro.arriendoId, cobro.vehiculoId);
     }
-    return await ctx.db.insert("cobros", {
-      vehiculoId: args.vehiculoId,
-      fecha: args.fecha,
-      mes: mesDe(args.fecha),
-      medio: args.medio,
-      monto: args.monto,
-      ...calcularCobro(args.monto, args.medio),
-      descripcion: args.descripcion?.trim() || undefined,
-      transferido: false,
-      registradoPor: actorDe(args.actor),
-    });
+    return await insertarCobro(ctx, cobro);
   },
 });
 
