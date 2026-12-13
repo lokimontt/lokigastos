@@ -9,11 +9,13 @@ type Props = {
   max?: number
 }
 
-const MESES_CORTOS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic']
+const MESES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre']
 
-function mesCorto(mes: string): string {
+/** 'Diciembre' si es de este año; 'Dic 2025' si es de otro (nunca 'dic 26', que se lee como un día). */
+function mesChip(mes: string): string {
   const [y, m] = mes.split('-').map(Number)
-  return `${MESES_CORTOS[(m ?? 1) - 1]} ${String(y).slice(2)}`
+  const nombre = MESES[(m ?? 1) - 1] ?? mes
+  return y === new Date().getFullYear() ? nombre : `${nombre.slice(0, 3)} ${y}`
 }
 
 /** Chips horizontales de mes (YYYY-MM) alimentados por api.reportes.mesesDisponibles. "" = todos. */
@@ -22,6 +24,6 @@ export function MesFilter({ value, onChange, max = 8 }: Props) {
   const opciones = (meses ?? []).slice(0, max)
   // Si el mes seleccionado ya no está en la lista, lo mostramos igual para no perder el valor.
   const lista = value && !opciones.includes(value) ? [value, ...opciones] : opciones
-  const options: ChipOption<string>[] = [{ value: '', label: 'Todos' }, ...lista.map((m) => ({ value: m, label: mesCorto(m) }))]
+  const options: ChipOption<string>[] = [{ value: '', label: 'Todos los meses' }, ...lista.map((m) => ({ value: m, label: mesChip(m) }))]
   return <Chips options={options} value={value} onChange={onChange} ariaLabel="Filtrar por mes" layout="scroll" />
 }
