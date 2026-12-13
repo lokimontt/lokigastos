@@ -81,3 +81,22 @@ export function IconButton({ label, onClick, children, className }: { label: str
     </button>
   )
 }
+
+/** Flecha de fila desplegable (gira con `.open` en la fila). */
+export function Chevron({ small }: { small?: boolean }) {
+  return (
+    <svg className={'acc-chev' + (small ? ' sm' : '')} viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M6 9l6 6 6-6" />
+    </svg>
+  )
+}
+
+/** Encabezado de un grupo de filas (día o mes) con su resumen a la derecha. */
+export function GrupoHead({ titulo, resumen }: { titulo: string; resumen?: ReactNode }) {
+  return (
+    <div className="lgroup">
+      <h3 className="lgroup-title">{titulo}</h3>
+      {resumen && <span className="lgroup-sum">{resumen}</span>}
+    </div>
+  )
+}

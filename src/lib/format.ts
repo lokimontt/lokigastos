@@ -96,3 +96,33 @@ export function fechaCorta(s: string | undefined | null): string {
   if (!s) return '—'
   return parseFecha(s).toLocaleDateString('es-CL', { day: 'numeric', month: 'short' }).replace('.', '')
 }
+
+const mayuscula = (t: string) => t.charAt(0).toUpperCase() + t.slice(1)
+
+/** 'YYYY-MM-DD' → 'Hoy' | 'Ayer' | 'Lun 7 dic' (con año si no es el actual). Encabezado de grupo por día. */
+export function fechaGrupo(s: string): string {
+  const h = hoy()
+  if (s === h) return 'Hoy'
+  if (s === sumarDias(h, -1)) return 'Ayer'
+  const d = parseFecha(s)
+  const conAnio = d.getFullYear() !== new Date().getFullYear()
+  const t = d.toLocaleDateString('es-CL', { weekday: 'short', day: 'numeric', month: 'short', ...(conAnio ? { year: 'numeric' } : {}) })
+  return mayuscula(t.replace(/[.,]/g, ''))
+}
+
+/** 'YYYY-MM' → 'Diciembre 2026'. Encabezado de grupo por mes. */
+export function mesGrupo(mes: string): string {
+  return mayuscula(mesLabel(mes).replace(' de ', ' '))
+}
+
+/** Agrupa una lista ya ordenada en tramos consecutivos con la misma clave. */
+export function agrupar<T>(items: T[], clave: (item: T) => string): { clave: string; items: T[] }[] {
+  const grupos: { clave: string; items: T[] }[] = []
+  for (const it of items) {
+    const k = clave(it)
+    const ultimo = grupos[grupos.length - 1]
+    if (ultimo && ultimo.clave === k) ultimo.items.push(it)
+    else grupos.push({ clave: k, items: [it] })
+  }
+  return grupos
+}

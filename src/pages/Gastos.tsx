@@ -2,7 +2,7 @@ import { useCallback, useState, type FormEvent } from 'react'
 import { usePinMutation, usePinQuery } from '../lib/convexPin'
 import { api } from '../../convex/_generated/api'
 import type { Id } from '../../convex/_generated/dataModel'
-import { clp, errMsg, fecha, fechaCorta, hoy } from '../lib/format'
+import { agrupar, clp, errMsg, fecha, fechaCorta, fechaGrupo, hoy } from '../lib/format'
 import { CATEGORIAS, catInfo, type Categoria } from '../lib/categorias'
 import { comprimirImagen, subirBlob } from '../lib/image'
 import { useToast } from '../lib/toast'
@@ -17,8 +17,7 @@ import { MontoInput } from '../components/MontoInput'
 import { FotoInput } from '../components/FotoInput'
 import { useConfirm } from '../lib/confirm'
 import { MasOpciones } from '../components/MasOpciones'
-import { ItemCard, ItemMeta } from '../components/ItemCard'
-import { Card, CatBadge, Empty, Loading, PagadoBadge, Patente, TableWrap } from '../components/Ui'
+import { Card, CatBadge, Chevron, Empty, GrupoHead, Loading, PagadoBadge, Patente, TableWrap } from '../components/Ui'
 import { PersonaFilter } from '../components/PersonaFilter'
 import { usePin } from '../lib/pin'
 import { EMPRESA, EMPRESA_LABEL, opcionesPersonas, pagadorClave, textoRegistro } from '../lib/personas'
@@ -190,6 +189,9 @@ export function Gastos({ preset }: Props) {
   })
   const gastos = gastosCargados?.filter((g) => !fPersona || pagadorClave(g) === fPersona)
   const [fotoAbierta, setFotoAbierta] = useState<string | null>(null)
+  // Fila abierta en la lista móvil (detalle y acciones)
+  const [filaAbierta, setFilaAbierta] = useState<string | null>(null)
+  const toggleFila = (id: string) => setFilaAbierta((f) => (f === id ? null : id))
 
   const togglePagado = async (id: Id<'gastos'>, pagado: boolean) => {
     try {
@@ -234,6 +236,7 @@ export function Gastos({ preset }: Props) {
   }
 
   const totalLista = (gastos ?? []).reduce((s, g) => s + (g.categoria === 'efectivo' ? -g.monto : g.monto), 0)
+  const porPagar = (gastos ?? []).filter((g) => !g.pagado && !g.pagadoPorEmpresa && g.categoria !== 'efectivo').length
   const activos = (vehiculos ?? []).filter((v) => v.activo)
   const usarChipsVehiculo = activos.length > 0 && activos.length <= 8
   const hayFiltro = Boolean(mes || fVehiculo || fCategoria || fPersona)
@@ -270,6 +273,7 @@ export function Gastos({ preset }: Props) {
           gastos && gastos.length > 0 ? (
             <span className="muted" style={{ fontWeight: 400, fontSize: 12 }}>
               {gastos.length} · Total {clp(totalLista)}
+              {porPagar > 0 && <span className="amber"> · {porPagar} por pagar</span>}
             </span>
           ) : null
         }
@@ -303,47 +307,75 @@ export function Gastos({ preset }: Props) {
             {hayFiltro ? 'Sin gastos con estos filtros' : 'Sin gastos registrados'}
           </Empty>
         ) : isMobile ? (
-          <div className="item-list">
-            {gastos.map((g) => (
-              <ItemCard
-                key={g._id}
-                title={
-                  <div className="item-amount-row">
-                    <span className={'item-amount' + (g.categoria === 'efectivo' ? ' monto-efectivo' : '')}>
-                      {g.categoria === 'efectivo' ? '−' : ''}
-                      {clp(g.monto)}
-                    </span>
-                    <CatBadge c={g.categoria} />
-                  </div>
-                }
-                right={estado(g)}
-                actions={
-                  <>
-                    {botonPagado(g)}
-                    <button type="button" className="btn btn-sm btn-danger" onClick={() => onEliminar(g._id, g.monto, g.categoria, g.aplicado)}>
-                      Eliminar
-                    </button>
-                  </>
-                }
-              >
-                <div className="item-body">
-                  <div className="item-body-text">
-                    <ItemMeta>
-                      <Patente p={g.vehiculo.patente} />
-                      <span>{fecha(g.fecha)}</span>
-                      <span>{g.dueno.nombre}</span>
-                      {g.arriendoId && <span>De una entrega</span>}
-                    </ItemMeta>
-                    {g.descripcion && <div className="item-desc">{g.descripcion}</div>}
-                    {registro(g) && <div className="registro">{registro(g)}</div>}
-                  </div>
-                  {g.fotoUrl && (
-                    <button type="button" className="thumb-btn" onClick={() => setFotoAbierta(g.fotoUrl)} aria-label="Ver foto del comprobante">
-                      <img className="thumb" src={g.fotoUrl} alt="" loading="lazy" />
-                    </button>
-                  )}
-                </div>
-              </ItemCard>
+          <div className="lst-grupos">
+            {agrupar(gastos, (g) => g.fecha).map((grupo) => (
+              <section key={grupo.clave}>
+                <GrupoHead
+                  titulo={fechaGrupo(grupo.clave)}
+                  resumen={grupo.items.length > 1 ? `${grupo.items.length} · ${clp(grupo.items.reduce((s, g) => s + (g.categoria === 'efectivo' ? -g.monto : g.monto), 0))}` : undefined}
+                />
+                <ul className="lst">
+                  {grupo.items.map((g) => {
+                    const abierta = filaAbierta === g._id
+                    const info = catInfo(g.categoria)
+                    return (
+                      <li key={g._id} className={'lrow' + (abierta ? ' open' : '')}>
+                        <button type="button" className="lrow-btn" aria-expanded={abierta} onClick={() => toggleFila(g._id)}>
+                          <span className="lrow-dot" style={{ background: info.color }} aria-hidden="true" />
+                          <span className="lrow-main">
+                            <span className="lrow-title">
+                              <span className="lrow-name">{info.label}</span>
+                              <Patente p={g.vehiculo.patente} />
+                            </span>
+                            <span className="lrow-sub lrow-clip">
+                              {g.fotoUrl && (
+                                <svg className="lrow-ico" viewBox="0 0 24 24" role="img" aria-label="Con foto">
+                                  <path d="M4 8h3l2-3h6l2 3h3v11H4z" />
+                                  <circle cx="12" cy="13" r="3.5" />
+                                </svg>
+                              )}
+                              {g.descripcion || g.dueno.nombre}
+                            </span>
+                          </span>
+                          <span className="lrow-right">
+                            <span className={'lrow-amount' + (g.categoria === 'efectivo' ? ' monto-efectivo' : '')}>
+                              {g.categoria === 'efectivo' ? '−' : ''}
+                              {clp(g.monto)}
+                            </span>
+                            {estado(g)}
+                          </span>
+                          <Chevron small />
+                        </button>
+                        {abierta && (
+                          <div className="lrow-detail">
+                            <div className="item-body">
+                              <div className="item-body-text">
+                                <div className="lrow-meta">
+                                  <span>{fecha(g.fecha)}</span>
+                                  <span>Dueño: {g.dueno.nombre}</span>
+                                  {g.arriendoId && <span>De una entrega</span>}
+                                </div>
+                                {registro(g) && <div className="registro">{registro(g)}</div>}
+                              </div>
+                              {g.fotoUrl && (
+                                <button type="button" className="thumb-btn" onClick={() => setFotoAbierta(g.fotoUrl)} aria-label="Ver foto del comprobante">
+                                  <img className="thumb" src={g.fotoUrl} alt="" loading="lazy" />
+                                </button>
+                              )}
+                            </div>
+                            <div className="lrow-actions lrow-actions-fill">
+                              {botonPagado(g)}
+                              <button type="button" className="btn btn-sm btn-danger" onClick={() => onEliminar(g._id, g.monto, g.categoria, g.aplicado)}>
+                                Eliminar
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </li>
+                    )
+                  })}
+                </ul>
+              </section>
             ))}
           </div>
         ) : (
