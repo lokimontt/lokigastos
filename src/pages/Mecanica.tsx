@@ -60,9 +60,9 @@ export function Mecanica({ subtabInicial, subtabKey }: Props) {
   const registroMant = (m: { registradoPor?: string; pagador?: { persona: string } | null }) =>
     textoRegistro({ registro: m.registradoPor, verbo: 'Pagó', quien: m.pagador?.persona, perfil, quienSiempre: true })
 
-  // ---- secciones desplegables (se abre la pedida al navegar desde Resumen → Alertas)
+  // ---- secciones desplegables: cerradas al entrar; solo se abre la pedida al navegar desde Resumen → Alertas
   const [abierto, setAbierto] = useState<Record<Subtab, boolean>>(() => ({
-    alarmas: (subtabInicial ?? 'alarmas') === 'alarmas',
+    alarmas: subtabInicial === 'alarmas',
     historial: subtabInicial === 'historial',
   }))
   const [lastSubtabKey, setLastSubtabKey] = useState<number | undefined>(subtabKey)
