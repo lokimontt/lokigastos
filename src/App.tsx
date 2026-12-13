@@ -67,8 +67,8 @@ function Main({ perfil }: { perfil: string }) {
   const [perfilAbierto, setPerfilAbierto] = useState(false)
   const cerrarPerfil = useCallback(() => setPerfilAbierto(false), [])
   const [gastoPreset, setGastoPreset] = useState<GastoPreset | null>(null)
-  const [mecanicaTab, setMecanicaTab] = useState<{ subtab: 'historial' | 'alarmas'; key: number }>({
-    subtab: 'alarmas',
+  const [mecanicaTab, setMecanicaTab] = useState<{ subtab?: 'historial' | 'alarmas'; key: number }>({
+    // Sin sección pedida: Taller abre con todo cerrado
     key: 0,
   })
 
@@ -92,6 +92,8 @@ function Main({ perfil }: { perfil: string }) {
   }
 
   const cambiarTab = (t: Tab) => {
+    // Desde el menú, Taller abre con las secciones cerradas (solo "Ver alertas" abre Alarmas)
+    if (t === 'mecanica') setMecanicaTab({ key: Date.now() })
     setTab(t)
     window.scrollTo({ top: 0 })
   }
