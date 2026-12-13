@@ -3,7 +3,7 @@ import type { FunctionReturnType } from 'convex/server'
 import { usePinMutation, usePinQuery } from '../lib/convexPin'
 import { api } from '../../convex/_generated/api'
 import type { Id } from '../../convex/_generated/dataModel'
-import { clp, errMsg, fecha, fechaCorta, hoy, sumarDias } from '../lib/format'
+import { agrupar, clp, errMsg, fecha, fechaCorta, hoy, mesDe, mesGrupo, sumarDias } from '../lib/format'
 import { useToast } from '../lib/toast'
 import { useIsMobile } from '../lib/useMedia'
 import { MesFilter } from '../components/MesFilter'
@@ -11,8 +11,8 @@ import { BottomSheet } from '../components/BottomSheet'
 import { Fab } from '../components/Fab'
 import { Chips } from '../components/Chips'
 import { useConfirm } from '../lib/confirm'
-import { ItemCard, ItemMeta, ItemStats } from '../components/ItemCard'
-import { Card, Empty, Loading, PagadoBadge, Patente, TableWrap } from '../components/Ui'
+import { ItemStats } from '../components/ItemCard'
+import { Card, Chevron, Empty, GrupoHead, Loading, PagadoBadge, Patente, TableWrap } from '../components/Ui'
 import { PersonaFilter } from '../components/PersonaFilter'
 import { usePin } from '../lib/pin'
 import { opcionesPersonas, personaDe, textoRegistro } from '../lib/personas'
@@ -94,6 +94,9 @@ export function Arriendos({ onAgregarGasto }: Props) {
   const [cobroExtra, setCobroExtra] = useState<CobroClienteValue>(COBRO_VACIO)
   const [abonoExtra, setAbonoExtra] = useState<AbonoValue>(abonoVacio)
   const [guardandoCobro, setGuardandoCobro] = useState(false)
+  // Fila abierta en la lista móvil (detalle y acciones)
+  const [filaAbierta, setFilaAbierta] = useState<string | null>(null)
+  const toggleFila = (id: string) => setFilaAbierta((f) => (f === id ? null : id))
 
   const tarifaDia = config?.tarifaDia ?? 5000
   // Mismo cálculo que convex/lib.ts (calcularDias): término = inicio + días ⇒ días
@@ -280,6 +283,7 @@ export function Arriendos({ onAgregarGasto }: Props) {
       quien: personaDe(a),
       perfil,
     })
+  const porPagar = (arriendos ?? []).filter((a) => !a.pagado).length
   const activasNombres = (personas ?? []).filter((p) => p.activo).map((p) => p.nombre)
 
   return (
@@ -290,6 +294,7 @@ export function Arriendos({ onAgregarGasto }: Props) {
           arriendos && arriendos.length > 0 ? (
             <span className="muted" style={{ fontWeight: 400, fontSize: 12 }}>
               {arriendos.length} entrega{arriendos.length === 1 ? '' : 's'}
+              {porPagar > 0 && <span className="amber"> · {porPagar} por pagar</span>}
             </span>
           ) : null
         }
@@ -305,60 +310,71 @@ export function Arriendos({ onAgregarGasto }: Props) {
             {mes || fPersona ? 'Sin arriendos con estos filtros' : 'Sin arriendos registrados'}
           </Empty>
         ) : isMobile ? (
-          <div className="item-list">
-            {arriendos.map((a) => {
-              const comisionArr = a.comisionDias + a.lavado
-              return (
-                <ItemCard
-                  key={a._id}
-                  title={
-                    <div className="item-title-stack">
-                      <Patente p={a.vehiculo.patente} lg />
-                      <span className="item-subtitle">{a.cliente || a.dueno.nombre}</span>
-                    </div>
-                  }
-                  right={<PagadoBadge pagado={a.pagado} />}
-                  actions={
-                    <>
-                      <button type="button" className="btn btn-sm" onClick={() => onAgregarGasto(a.vehiculoId, a._id)}>
-                        + Gasto
-                      </button>
-                      <button type="button" className="btn btn-sm" onClick={() => abrirCobro(a)}>
-                        + Cobro
-                      </button>
-                      {a.cerradoPor !== 'efectivo' && (
-                        <button type="button" className={'btn btn-sm' + (a.pagado ? '' : ' btn-green')} onClick={() => togglePagado(a._id, !a.pagado)}>
-                          {a.pagado ? 'Desmarcar' : 'Pagado'}
+          <div className="lst-grupos">
+            {agrupar(arriendos, (a) => mesDe(a.inicio)).map((grupo) => (
+              <section key={grupo.clave}>
+                <GrupoHead
+                  titulo={mesGrupo(grupo.clave)}
+                  resumen={`${grupo.items.length} entrega${grupo.items.length === 1 ? '' : 's'} · ${clp(grupo.items.reduce((s, a) => s + a.totalEntrega, 0))}`}
+                />
+                <ul className="lst">
+                  {grupo.items.map((a) => {
+                    const abierta = filaAbierta === a._id
+                    const sub = [`${a.dias} día${a.dias === 1 ? '' : 's'}`, a.cliente || a.dueno.nombre, a.notas].filter(Boolean).join(' · ')
+                    return (
+                      <li key={a._id} className={'lrow' + (abierta ? ' open' : '')}>
+                        <button type="button" className="lrow-btn" aria-expanded={abierta} onClick={() => toggleFila(a._id)}>
+                          <span className="lrow-main">
+                            <span className="lrow-title">
+                              <Patente p={a.vehiculo.patente} />
+                              <span className="lrow-fechas">
+                                {fechaCorta(a.inicio)} → {fechaCorta(a.termino)}
+                              </span>
+                            </span>
+                            <span className="lrow-sub lrow-clip">{sub}</span>
+                          </span>
+                          <span className="lrow-right">
+                            <span className="lrow-amount">{clp(a.totalEntrega)}</span>
+                            <PagadoBadge pagado={a.pagado} />
+                          </span>
+                          <Chevron small />
                         </button>
-                      )}
-                      <button type="button" className="btn btn-sm btn-danger" onClick={() => onEliminar(a._id, a.vehiculo.patente)}>
-                        Eliminar
-                      </button>
-                    </>
-                  }
-                >
-                  <ItemMeta>
-                    <span>
-                      {fechaCorta(a.inicio)} → {fechaCorta(a.termino)}
-                    </span>
-                    <span className="strong">
-                      {a.dias} día{a.dias === 1 ? '' : 's'}
-                    </span>
-                    {a.cliente && <span>{a.dueno.nombre}</span>}
-                  </ItemMeta>
-                  {a.notas && <div className="item-desc">{a.notas}</div>}
-                  <PagoCliente a={a} />
-                  {registro(a) && <div className="registro">{registro(a)}</div>}
-                  <ItemStats
-                    items={[
-                      { label: 'Comisión', value: clp(comisionArr), className: 'green strong' },
-                      { label: 'Gastos entrega', value: clp(a.gastosEntrega) },
-                      { label: 'Total', value: clp(a.totalEntrega), className: 'strong' },
-                    ]}
-                  />
-                </ItemCard>
-              )
-            })}
+                        {abierta && (
+                          <div className="lrow-detail lrow-detail-flush">
+                            {a.cliente && <div className="lrow-meta"><span>Dueño: {a.dueno.nombre}</span></div>}
+                            <PagoCliente a={a} />
+                            {registro(a) && <div className="registro">{registro(a)}</div>}
+                            <ItemStats
+                              items={[
+                                { label: 'Comisión', value: clp(a.comisionDias + a.lavado), className: 'green strong' },
+                                { label: 'Gastos entrega', value: clp(a.gastosEntrega) },
+                                { label: 'Total', value: clp(a.totalEntrega), className: 'strong' },
+                              ]}
+                            />
+                            <div className="lrow-actions lrow-actions-fill">
+                              <button type="button" className="btn btn-sm" onClick={() => onAgregarGasto(a.vehiculoId, a._id)}>
+                                + Gasto
+                              </button>
+                              <button type="button" className="btn btn-sm" onClick={() => abrirCobro(a)}>
+                                + Cobro
+                              </button>
+                              {a.cerradoPor !== 'efectivo' && (
+                                <button type="button" className={'btn btn-sm' + (a.pagado ? '' : ' btn-green')} onClick={() => togglePagado(a._id, !a.pagado)}>
+                                  {a.pagado ? 'Desmarcar' : 'Pagado'}
+                                </button>
+                              )}
+                              <button type="button" className="btn btn-sm btn-danger" onClick={() => onEliminar(a._id, a.vehiculo.patente)}>
+                                Eliminar
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </li>
+                    )
+                  })}
+                </ul>
+              </section>
+            ))}
           </div>
         ) : (
           <TableWrap>
